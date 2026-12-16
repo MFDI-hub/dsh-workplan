@@ -381,7 +381,7 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
       },
     };
 
-    const service = apply(ctx, { storeDir: join(cwd, '.store'), judge: false });
+    const service = apply(ctx, { storeDir: join(cwd, '.store'), judge: false, planApproval: false });
     const agent = makeAgent(cwd);
     const planRes = await service.planTask({
       sessionId: 'session-root',
@@ -592,7 +592,7 @@ test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScri
         };
       },
     });
-    const service = apply(ctx, { storeDir: join(cwd, '.store') });
+    const service = apply(ctx, { storeDir: join(cwd, '.store'), planApproval: false });
     const agent = makeAgent(cwd);
     const created = await service.planTask({ sessionId: 'session-root', agent, task: '分步汇总最新进展并产出终稿', mode: 'force' });
     const res = await service.runPlanFor({ sessionId: 'session-root', planId: created.plan.planId, agent, mode: 'wait' });

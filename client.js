@@ -97,6 +97,13 @@ const LOCALE = {
         pause: '暂停',
         resume: '继续执行',
         run: '开始执行',
+        approve: '批准执行',
+        reject: '拒绝',
+        stepMode: '单步执行',
+        newPlan: '新建计划',
+        suggestionTitle: '看起来是多步骤任务',
+        suggestionCreate: '创建工作计划',
+        suggestionDismiss: '忽略',
         retryStep: '重试没通过的环节',
         cancel: '取消计划',
         confirmCancel: '确认取消',
@@ -199,6 +206,13 @@ const LOCALE = {
         pause: 'Pause',
         resume: 'Resume',
         run: 'Start',
+        approve: 'Approve',
+        reject: 'Reject',
+        stepMode: 'Run one step',
+        newPlan: 'New plan',
+        suggestionTitle: 'Looks like a multi-step task',
+        suggestionCreate: 'Create workplan',
+        suggestionDismiss: 'Dismiss',
         retryStep: 'Retry failed step',
         cancel: 'Cancel plan',
         confirmCancel: 'Confirm cancel',
@@ -265,6 +279,7 @@ const LOCALE = {
 };
 const PLAN_STATES = {
     'awaiting-confirm': { label: '需要你确认', hint: '有一个关键问题需要你先回答，计划才能继续。', tone: 'warn', icon: 'alert' },
+    'awaiting-approval': { label: '等待你批准', hint: '计划已生成，批准后才会开始派活；也可以单步执行或拒绝。', tone: 'warn', icon: 'alert' },
     ready: { label: '已准备好', hint: '计划已经生成，点一下「开始执行」就开工。', tone: 'accent', icon: 'play' },
     running: { label: '正在执行', hint: '正在按计划做事；不用一直盯着，有问题会提示你。', tone: 'busy', icon: 'clock' },
     paused: { label: '已暂停', hint: '计划停在当前进度；点「继续执行」会从断点接着做。', tone: 'idle', icon: 'pause' },
@@ -593,6 +608,8 @@ function primaryActionOf(detail) {
         };
     }
     switch (detail.state) {
+        case 'awaiting-approval':
+            return { label: LOCALE.zh.approve ?? '批准执行', action: 'approve', tone: 'primary', help: '点一下批准计划；批准后才会开始派活。' };
         case 'ready':
             return { label: LOCALE.zh.run ?? '开始执行', action: 'run', tone: 'primary', help: '点一下就开始执行。' };
         case 'running':
@@ -623,6 +640,8 @@ function nowDoingText(detail, running) {
     if (running.length > 0)
         return running.slice(0, 2).map(nodeDisplayTitle).join('、');
     switch (detail.state) {
+        case 'awaiting-approval':
+            return '计划已经生成，正在等待你批准，还没有开始执行。';
         case 'done':
             return '没有正在做的环节，全部完成了。';
         case 'blocked':
@@ -645,6 +664,8 @@ function nowDoingText(detail, running) {
 }
 function needYouText(detail) {
     switch (detail.state) {
+        case 'awaiting-approval':
+            return '请先批准这个计划；也可以点「单步执行」只跑一个环节，或拒绝并说明原因。';
         case 'awaiting-confirm': {
             const questions = detail.pendingQuestions ?? [];
             return questions.length > 0
@@ -1010,6 +1031,12 @@ function TaskTitle(props) {
 function primaryButtonIcon(action) {
     if (action === 'copy')
         return 'copy';
+    if (action === 'reject')
+        return 'cancel';
+    if (action === 'step')
+        return 'play';
+    if (action === 'approve')
+        return 'check';
     if (action === 'hold')
         return 'pause';
     if (action === 'archive')
@@ -1049,7 +1076,9 @@ function HeroCard(props) {
             icon: primaryButtonIcon(primary.action),
             onClick: () => props.onAction(primary.action),
         }, h('span', { className: 'wp-primary-big-label' }, primary.label))
-        : h('div', { className: 'wp-primary-note' }, nowDoingText(detail, running)), primary ? h('span', { className: 'wp-action-help' }, primary.help) : null), answers.length > 0
+        : h('div', { className: 'wp-primary-note' }, nowDoingText(detail, running)), primary ? h('span', { className: 'wp-action-help' }, primary.help) : null), detail.state === 'awaiting-approval'
+        ? h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'play', disabled: props.busy, onClick: () => props.onAction('step') }, props.t('stepMode')), h(Button, { variant: 'danger-ghost', disabled: props.busy, onClick: () => props.onAction('reject') }, props.t('reject')))
+        : null, answers.length > 0
         ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), '已确认口径（按这些执行）'), answers.map((item, index) => h('div', { key: index, className: 'wp-confirmed-item' }, `${item.question} → ${item.answer}`)))
         : null, h(ProgressBlock, { counts, percent }), h('div', { className: 'wp-hero-grid' }, h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('nowDoing')), h('p', { className: 'wp-cell-text' }, nowDoingText(detail, running))), h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('needYou')), h('p', { className: 'wp-cell-text' }, needYouText(detail)))), pendingQuestions.length > 0
         ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), '需要你回答'), h('ul', { className: 'wp-questions' }, pendingQuestions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, '切回对话窗口回答我，回答完计划会自动继续。'))
@@ -1346,6 +1375,7 @@ function Dashboard(props) {
     const [appearance, switchAppearance] = useAppearance();
     const cute = appearance === APPEARANCE_CUTE;
     const [rows, setRows] = React.useState([]);
+    const [suggestions, setSuggestions] = React.useState([]);
     const [selected, setSelected] = React.useState(null);
     const [detail, setDetail] = React.useState(null);
     const [listError, setListError] = React.useState(null);
@@ -1382,6 +1412,15 @@ function Dashboard(props) {
         try {
             const raw = await requestJson(PLANS_ENDPOINT);
             const next = normalizeList(raw);
+            const suggestionRows = isRecord(raw) && Array.isArray(raw.suggestions)
+                ? raw.suggestions.filter(isRecord).map((item) => ({
+                    sessionId: textOf(item.sessionId),
+                    task: textOf(item.task).slice(0, 300),
+                    kind: textOf(item.kind),
+                    at: numOf(item.at),
+                })).filter((item) => item.sessionId && item.task)
+                : [];
+            setSuggestions(suggestionRows);
             setRows(next);
             setListError(null);
             setLastFetched(Date.now());
@@ -1461,7 +1500,16 @@ function Dashboard(props) {
         }
         setBusy(true);
         try {
-            const result = await requestJson(controlUrl(detail.planId, action, value, autoResume), { method: 'POST' });
+            const baseUrl = controlUrl(detail.planId, action, value, autoResume);
+            let reason = '';
+            if (action === 'reject') {
+                const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('拒绝原因（可选）', '') : '';
+                if (answer === null)
+                    return;
+                reason = answer;
+            }
+            const url = action === 'reject' && reason ? baseUrl + '&feedback=' + encodeURIComponent(reason) : baseUrl;
+            const result = await requestJson(url, { method: 'POST' });
             const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : '';
             const neutral = note.includes('无需') || note.includes('不能') || note.includes('不需要');
             showToast(neutral ? 'info' : 'ok', note || props.t('actionOk'));
@@ -1506,6 +1554,33 @@ function Dashboard(props) {
         setBudgetOpen(false);
         await perform('budget', value, autoResume);
     };
+    const createPlan = async (task) => {
+        const text = task.trim();
+        if (!text)
+            return;
+        const sessionId = rows.find((row) => row.sessionId && row.sessionOnline !== false)?.sessionId ?? '';
+        setBusy(true);
+        try {
+            const base = CONTROL_ENDPOINT + '?action=create&task=' + encodeURIComponent(text);
+            const url = sessionId ? base + '&sessionId=' + encodeURIComponent(sessionId) : base;
+            const result = await requestJson(url, { method: 'POST' });
+            const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : '';
+            showToast('ok', note || '已创建计划，等待你批准');
+            const planId = isRecord(result) && typeof result.planId === 'string' ? result.planId : '';
+            await loadList();
+            if (planId) {
+                setSelected(planId);
+                setMobileView('detail');
+                await loadDetail(planId);
+            }
+        }
+        catch (caught) {
+            showToast('err', caught instanceof Error && caught.message ? caught.message : props.t('actionFail'));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
     const visibleDetail = detail;
     const showList = mobileView === 'list';
     const showDetail = mobileView === 'detail';
@@ -1523,6 +1598,16 @@ function Dashboard(props) {
     };
     return h('div', { className: 'wp-root', 'data-wp-theme': appearance, 'data-wp-cute': cute ? 'true' : 'false' }, h('header', { className: `wp-topbar ${mobileView === 'detail' ? 'has-detail' : ''}` }, h(Button, { className: 'wp-topbar-back', variant: 'ghost', icon: 'back', onClick: onBack, ariaLabel: backLabel, title: backLabel }), h('div', { className: 'wp-brand' }, h('span', { className: 'wp-brand-mark' }, h(Icon, { name: cute ? 'heart' : 'list', size: 22 })), h('div', null, h('div', { className: 'wp-brand-title' }, props.t('title')), h('p', { className: 'wp-brand-sub' }, props.t('subtitle')))), h('div', { className: 'wp-topbar-actions' }, h('span', { className: 'wp-auto' }, h('span', { className: 'wp-auto-dot' }), props.t('auto')), h(AppearanceToggle, { appearance, onToggle: switchAppearance, t: props.t }), h(Button, { variant: 'ghost', className: 'wp-help-btn', onClick: () => setHelpOpen(true), ariaLabel: props.t('help') }, h('span', { className: 'wp-help-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'help', size: 18 })), h('span', { className: 'wp-btn-label' }, props.t('help'))), h(Button, {
         variant: 'outline',
+        icon: 'list',
+        className: 'wp-new-btn',
+        disabled: busy,
+        onClick: () => {
+            const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('新建工作计划：要做什么？', '') : '';
+            if (answer)
+                void createPlan(answer);
+        },
+    }, h('span', { className: 'wp-btn-label' }, props.t('newPlan'))), h(Button, {
+        variant: 'outline',
         icon: 'refresh',
         className: 'wp-refresh-btn',
         onClick: () => {
@@ -1530,7 +1615,12 @@ function Dashboard(props) {
             if (selected)
                 void loadDetail(selected);
         },
-    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, '要发新任务？'), h('span', null, '回到对话最下面的输入框发送；这里只看进度和结果。')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, '回到对话') : null), listError && rows.length > 0
+    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, '要发新任务？'), h('span', null, '回到对话最下面的输入框发送；这里只看进度和结果。')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, '回到对话') : null), suggestions.length > 0
+        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), props.t('suggestionTitle')), h('p', { className: 'wp-callout-text' }, suggestions[0]?.task ?? ''), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', disabled: busy, onClick: () => { const first = suggestions[0]; if (first) {
+                setSuggestions([]);
+                void createPlan(first.task);
+            } } }, props.t('suggestionCreate')), h(Button, { variant: 'ghost', onClick: () => setSuggestions([]) }, props.t('suggestionDismiss'))))
+        : null, listError && rows.length > 0
         ? h('div', { className: 'wp-stale', role: 'alert' }, `${props.t('failedBody')}（${lastFetched ? `上次 ${formatClock(lastFetched)}` : '从未成功'}）`)
         : null, h('div', { className: `wp-layout ${rows.length === 0 ? 'is-single' : ''}` }, h('aside', { className: `wp-list-pane ${showList ? 'is-mobile-visible' : ''} ${showDetail || showResults ? 'is-mobile-hidden' : ''}` }, loading && rows.length === 0
         ? h(LoadingSkeleton)

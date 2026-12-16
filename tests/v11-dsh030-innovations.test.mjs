@@ -71,7 +71,7 @@ test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeT
       tools: { register: () => () => {} },
       llm: { stream: async function* () {} },
     };
-    const service = new WorkplanService10(ctx, { storeDir: join(dir, 'store') }, join(dir, 'store'));
+    const service = new WorkplanService10(ctx, { storeDir: join(dir, 'store'), planApproval: false }, join(dir, 'store'));
     const tools = createWorkplanTools10(service);
 
     // 验证所有工具声明 host: 'independent'，只读工具声明 isConcurrencySafe

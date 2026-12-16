@@ -55,6 +55,10 @@ export interface SchedulerDeps {
   rateLimitRetries?: number;
   rateLimitBaseWaitMs?: number;
   maxRounds?: number;
+  /** M1: stop after this many node dispatches (step mode). */
+  maxDispatches?: number;
+  /** M1: require per-node approval for effort='max' nodes. */
+  irreversibleApproval?: boolean;
   signal?: AbortSignal;
   brief?: (node: WorkNode, gaps: readonly string[], attempt: number) => string;
   deliverableGaps?: (node: WorkNode) => string[];
@@ -1023,7 +1027,7 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
   if (plan.state === 'cancelled') throw new Error('计划已取消，不能再执行');
   if (plan.state === 'done') return summarize(plan);
   if (plan.nodes.length === 0) throw new Error('计划没有节点');
-  if (plan.state === 'draft' || plan.state === 'awaiting-confirm') throw new Error('计划还没就绪');
+  if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') throw new Error('计划还没就绪');
 
   enterRunning(plan);
 
@@ -1042,16 +1046,33 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
       setPlanState(plan, 'paused', '收到取消信号');
       break;
     }
+    if (deps.maxDispatches !== undefined && dispatches >= deps.maxDispatches) break;
 
     refreshReady(plan);
     const ready = dispatchOrder(plan, readyNodes(plan.nodes)).filter((node) => !inFlight.has(node.id));
     const liveCap = deps.getCapacity ? Math.max(1, Math.min(MAX_PARALLEL, Math.floor(deps.getCapacity()))) : maxCapacity;
     const effectiveCap = Math.min(congestion.current, liveCap);
-    const freeSlots = Math.max(0, effectiveCap - inFlight.size);
+    const remainingDispatches = deps.maxDispatches !== undefined
+      ? Math.max(0, deps.maxDispatches - dispatches)
+      : Number.MAX_SAFE_INTEGER;
+    const freeSlots = Math.min(Math.max(0, effectiveCap - inFlight.size), remainingDispatches);
 
     if (freeSlots > 0 && ready.length > 0) {
       const readyMerges = ready.filter((node) => node.kind === 'merge');
-      const readyLeaves = ready.filter((node) => node.kind !== 'merge');
+      const allReadyLeaves = ready.filter((node) => node.kind !== 'merge');
+      const approvedGateNodes = plan.approvedGateNodes ?? [];
+      const gatedLeaves = deps.irreversibleApproval
+        ? allReadyLeaves.filter((node) => node.effort === 'max' && !approvedGateNodes.includes(node.id))
+        : [];
+      if (gatedLeaves.length > 0 && !gatedLeaves.some((node) => node.id === plan.pendingGateNodeId)) {
+        const gateNode = gatedLeaves[0]!;
+        plan.pendingGateNodeId = gateNode.id;
+        plan.notes.push('节点 ' + gateNode.id + ' 为高风险(max)节点，等待人工批准后再派发');
+        deps.persist?.();
+      }
+      const readyLeaves = deps.irreversibleApproval
+        ? allReadyLeaves.filter((node) => node.effort !== 'max' || approvedGateNodes.includes(node.id))
+        : allReadyLeaves;
 
       // 优先派发 0-Token 本地确定性归并（不受 maxRequests 限制）
       const mergeBatch = reserveBatch(deps, readyMerges, freeSlots);
@@ -1098,6 +1119,26 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
   }
 
   refreshReady(plan);
+
+  const gateNodeId = plan.pendingGateNodeId;
+  if (
+    gateNodeId &&
+    !(plan.approvedGateNodes ?? []).includes(gateNodeId) &&
+    plan.nodes.some(
+      (node) => node.id === gateNodeId && node.effort === 'max' && node.state !== 'done' && node.state !== 'skipped',
+    )
+  ) {
+    setPlanState(plan, 'paused', '等待人工批准高风险节点 ' + gateNodeId);
+    return summarize(plan);
+  }
+  if (
+    deps.maxDispatches !== undefined &&
+    dispatches >= deps.maxDispatches &&
+    !canFinalizePlan(plan)
+  ) {
+    setPlanState(plan, 'paused', 'step 模式：本轮只执行 ' + dispatches + ' 个节点，等待继续');
+    return summarize(plan);
+  }
 
   if (canFinalizePlan(plan)) {
     setPlanState(plan, 'done', '全部节点通过核验与归并');

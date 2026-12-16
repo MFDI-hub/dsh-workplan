@@ -509,7 +509,7 @@ test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件�
       return origOn(ev, fn);
     };
 
-    const service = apply(baseCtx, { storeDir: join(cwd, '.store'), autoTrigger: false, autoRun: false });
+    const service = apply(baseCtx, { storeDir: join(cwd, '.store'), autoTrigger: false, autoRun: false, planApproval: false });
     const rootAgent = makeAgent(cwd);
     liveAgents.set('session-root', rootAgent);
 

@@ -84,7 +84,7 @@ const planJson = JSON.stringify({
 function makeService(options = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-e2e-'))
   const ctx = fakeCtx(cwd, { planJson, ...options })
-  const service = new WorkplanService10(ctx, options.config ?? {}, options.dir ?? join(cwd, '.store'))
+  const service = new WorkplanService10(ctx, { planApproval: false, ...(options.config ?? {}) }, options.dir ?? join(cwd, '.store'))
   return { cwd, ctx, service, agent: makeAgent(cwd) }
 }
 
@@ -151,7 +151,7 @@ test('工具：7 个工具（含主动报到与兼容别名）；plan 返回车�
 test('宿主接线：3 条新路由、7 个工具、提示段版本 11.5.0', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-host-'))
   const ctx = fakeCtx(cwd)
-  apply(ctx, { storeDir: join(cwd, '.store') })
+  apply(ctx, { storeDir: join(cwd, '.store'), planApproval: false })
   assert.equal(ctx.registeredTools.length, 7)
   assert.equal(ctx.routes.length, 3)
   assert.deepEqual(
@@ -165,7 +165,7 @@ test('宿主接线：3 条新路由、7 个工具、提示段版本 11.5.0', () 
 })
 
 test('自动触发：审批不建计划；复杂任务建计划（autoRun 关掉避免后台跑）', async () => {
-  const { service, agent } = makeService({ config: { autoRun: false } })
+  const { service, agent } = makeService({ config: { autoRun: false, trigger: 'auto' } })
   const next = async () => ({ kind: 'enter', messages: [] })
   await service.onPreStep(
     { agent, messages: [{ role: 'user', content: [{ type: 'text', text: '批准执行' }], source: { kind: 'user' } }] },
@@ -182,7 +182,7 @@ test('自动触发：审批不建计划；复杂任务建计划（autoRun 关掉
 
 test('自动触发：已有活跃目标时不抢跑', async () => {
   const { service, agent } = makeService({
-    config: { autoRun: false },
+    config: { autoRun: false, trigger: 'auto' },
     goals: { get: () => ({ phase: 'active' }) },
   })
   const next = async () => ({ kind: 'enter', messages: [] })

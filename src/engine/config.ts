@@ -10,9 +10,18 @@ import { DEFAULT_BUDGET, boolOf, numOf, oneOf, textOf } from './types.js';
 
 export type QualityMode = 'quality' | 'balanced' | 'economy';
 
+export type TriggerMode = 'command' | 'suggest' | 'auto';
+
 export interface WorkplanConfig10 {
+  /** Activation mode: explicit command (default), suggest-only hint, or legacy auto. */
+  trigger?: TriggerMode;
+  /** Legacy alias: true maps to trigger='auto' when trigger is unset. */
   autoTrigger?: boolean;
   autoRun?: boolean;
+  /** Require explicit human approval before a new plan executes. */
+  planApproval?: boolean;
+  /** Require a per-node approval for effort='max' (irreversible/high-risk) nodes. */
+  irreversibleApproval?: boolean;
   maxConcurrency?: number | 'auto';
   maxAttempts?: number;
   maxInlineRepairs?: number;
@@ -31,6 +40,9 @@ export interface WorkplanConfig10 {
 export interface ResolvedConfig10 {
   autoTrigger: boolean;
   autoRun: boolean;
+  trigger: TriggerMode;
+  planApproval: boolean;
+  irreversibleApproval: boolean;
   maxConcurrency: number | 'auto';
   maxAttempts: number;
   maxInlineRepairs: number;
@@ -46,8 +58,11 @@ export interface ResolvedConfig10 {
 }
 
 export const DEFAULT_CONFIG: Readonly<ResolvedConfig10> = {
-  autoTrigger: true,
-  autoRun: true,
+  autoTrigger: false,
+  autoRun: false,
+  trigger: 'command',
+  planApproval: true,
+  irreversibleApproval: true,
   maxConcurrency: 'auto',
   maxAttempts: 2,
   maxInlineRepairs: 2,
@@ -82,9 +97,17 @@ export function resolveConfig(raw: WorkplanConfig10 | undefined): ResolvedConfig
     numOf(config.reserveTokens, DEFAULT_CONFIG.reserveTokens, 0, maxTokens),
     maxTokens,
   );
+  const trigger = oneOf(
+    textOf(config.trigger).toLowerCase(),
+    ['command', 'suggest', 'auto'] as const,
+    config.autoTrigger === true ? 'auto' : 'command',
+  );
   return {
-    autoTrigger: boolOf(config.autoTrigger, DEFAULT_CONFIG.autoTrigger),
+    autoTrigger: trigger === 'auto',
     autoRun: boolOf(config.autoRun, DEFAULT_CONFIG.autoRun),
+    trigger,
+    planApproval: boolOf(config.planApproval, DEFAULT_CONFIG.planApproval),
+    irreversibleApproval: boolOf(config.irreversibleApproval, DEFAULT_CONFIG.irreversibleApproval),
     maxConcurrency: concurrencyOf(config.maxConcurrency),
     maxAttempts: numOf(config.maxAttempts, DEFAULT_CONFIG.maxAttempts, 1, 4),
     maxInlineRepairs: numOf(config.maxInlineRepairs, DEFAULT_CONFIG.maxInlineRepairs, 0, 4),

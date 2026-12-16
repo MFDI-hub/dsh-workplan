@@ -388,7 +388,7 @@ test('11.3.0 创新 6：起飞前同步安检 + 重拆记忆传承（budget 校�
     const origGet = ctx.get;
     ctx.get = (k) => (k === 'agents' ? { get: (id) => liveAgents.get(id) } : origGet(k));
 
-    const service = new WorkplanService10(ctx, { autoRun: false }, join(cwd, '.store'));
+    const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'));
     const agent = liveAgents.get('session-root');
 
     const d = await service.planTask({ sessionId: 'session-root', agent, task: '测试重拆与预检', mode: 'force' });
@@ -470,7 +470,7 @@ test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线�
       return origOn(ev, fn);
     };
 
-    const service = apply(baseCtx, { storeDir: join(cwd, '.store'), autoTrigger: false, autoRun: false });
+    const service = apply(baseCtx, { storeDir: join(cwd, '.store'), autoTrigger: false, autoRun: false, planApproval: false });
     const rootAgent = makeAgent(cwd);
     liveAgents.set('session-root', rootAgent);
 

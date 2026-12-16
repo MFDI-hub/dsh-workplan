@@ -13,7 +13,7 @@ import { fakeCtx, makeAgent } from './v11-helpers.mjs'
 function serviceWith(planJson, options = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-reg-'))
   const ctx = fakeCtx(cwd, { planJson, ...options })
-  const service = new WorkplanService10(ctx, options.config ?? {}, join(cwd, '.store'))
+  const service = new WorkplanService10(ctx, { planApproval: false, ...(options.config ?? {}) }, join(cwd, '.store'))
   return { cwd, ctx, service, agent: makeAgent(cwd) }
 }
 
@@ -136,7 +136,7 @@ test('回归：用户回答自动变成需求并补进覆盖，不会只写进�
     ],
   })
   const { service, agent } = serviceWith(planJson, {
-    config: { autoRun: false },
+    config: { autoRun: false, planApproval: false },
     ask: async () => ({ answers: [{ id: 'q1', selected: ['最新口径'] }] }),
   })
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })

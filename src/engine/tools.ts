@@ -10,7 +10,7 @@ import type { WorkplanService10 } from './service.js';
 import { isRecord } from './types.js';
 
 type ToolValue = Record<string, unknown>;
-type ControlAction = 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive';
+type ControlAction = 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
 
 function textBlock(text: string): ContentBlock {
   return { type: 'text', text };
@@ -145,7 +145,7 @@ function defineTool(spec: ToolSpec): ToolDefinition {
 export function createPlanTool(service: WorkplanService10): ToolDefinition {
   return defineTool({
     name: 'dsh_workplan_plan',
-    description: '判断难易并建自适应计划（需求 → 工作包 → 并行车道 → 归并），逐任务选推理档。',
+    description: '仅当用户明确要求工作计划（例如 /workplan 或明确说建工作计划）时使用；不要为普通消息自动建计划。判断难易并建自适应计划。',
     properties: {
       task: { type: 'string', description: '任务原文' },
       mode: { type: 'string', enum: ['auto', 'force'], description: '默认 auto' },
@@ -204,8 +204,13 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
           sessionId: gate.sessionId,
           planId: plan.planId,
           agent: gate.agent,
-          autoRun: true,
+          autoRun: false,
         });
+        let approvalNote = '';
+        if (plan.state === 'awaiting-approval') {
+          const approval = await service.askApproval({ sessionId: gate.sessionId, planId: plan.planId, agent: gate.agent });
+          approvalNote = approval.note;
+        }
         const latest = service.status(gate.sessionId);
         return {
           ok: asked.ok,
@@ -217,7 +222,11 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
           note: asked.ok
             ? asked.started
               ? '已收到答案，计划已自动开始执行'
-              : '已收到答案，计划就绪'
+              : approvalNote
+                ? '已收到答案；' + approvalNote
+                : latest?.state === 'awaiting-approval'
+                  ? '已收到答案，计划等待你批准后执行'
+                  : '已收到答案，计划就绪'
             : asked.error,
           packages,
           requirements: plan.requirements.slice(0, 12).map((item) => `${item.id} ${item.text.slice(0, 120)}`),
@@ -227,15 +236,24 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
           ...(plan.degradation ? { degradation: plan.degradation } : {}),
         };
       }
+      let approvalNote = decision.note;
+      let approvalApproved: boolean | undefined;
+      if (plan.state === 'awaiting-approval') {
+        const approval = await service.askApproval({ sessionId: gate.sessionId, planId: plan.planId, agent: gate.agent });
+        approvalNote = approval.note;
+        approvalApproved = approval.approved;
+      }
+      const refreshed = service.store.load(plan.planId);
       return {
         ok: true,
         decision: decision.decision,
         planId: plan.planId,
-        state: plan.state,
+        state: refreshed?.state ?? plan.state,
         strategy: decision.strategy,
         triage: decision.triage,
-        note: decision.note,
+        note: approvalNote,
         packages,
+        ...(approvalApproved !== undefined ? { approved: approvalApproved } : {}),
         requirements: plan.requirements.slice(0, 12).map((item) => `${item.id} ${item.text.slice(0, 120)}`),
         pendingQuestions: plan.pendingQuestions,
         ...(plan.freshStart ? { freshStart: true, ...(plan.runDir ? { runDir: plan.runDir } : {}) } : {}),
@@ -248,7 +266,7 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
 export function createRunTool(service: WorkplanService10): ToolDefinition {
   return defineTool({
     name: 'dsh_workplan_run',
-    description: '运行计划并在 wait 模式直接等待全部完成（先问答再自动跑到终态并返回全部成品汇总）。',
+    description: '运行已批准的计划并在 wait 模式等待全部完成；未批准时返回等待批准状态，不会派发子任务。',
     properties: {
       planId: { type: 'string', description: '计划 id；缺省用当前会话的活计划' },
       mode: { type: 'string', enum: ['wait', 'async'], description: '默认 wait' },
@@ -359,16 +377,17 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
   return defineTool({
     name: 'dsh_workplan_control',
     description:
-      '暂停/继续/取消/改预算/重拆/归档。节点失败先用 resume 重试；只有计划结构本身错了才用 replan，replan 会继承已确认口径并复用已完成节点；停滞旧计划可用 archive 归档。',
+      '暂停/继续/取消/改预算/重拆/归档/批准/拒绝/单步。计划需先经用户批准（用户说批准→approve；拒绝→reject 并带 feedback；单步→step）。节点失败先用 resume 重试；只有计划结构本身错了才用 replan；停滞旧计划可用 archive 归档。',
     properties: {
       planId: { type: 'string', description: '计划 id；缺省用当前会话的活计划' },
       action: {
         type: 'string',
-        enum: ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive'],
+        enum: ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step'],
         description: '动作',
       },
       value: { type: 'number', description: '预算 token（仅 budget 用）' },
       autoResume: { type: 'boolean', description: '调高预算后是否立即恢复执行（仅 budget 用）' },
+      feedback: { type: 'string', description: '拒绝理由（仅 reject 用）' },
       question: { type: 'string', description: '计划卡住后需要用户决策的问题（仅 decide 用）' },
       options: { type: 'array', items: { type: 'string' }, description: '决策选项（仅 decide 用，可空）' },
     },
@@ -379,7 +398,7 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
       const action = enumArg(
         args,
         'action',
-        ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive'] as const,
+        ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step'] as const,
         'hold',
       );
       const planId = stringArg(args, 'planId') ?? service.currentPlanId(gate.sessionId) ?? undefined;
@@ -414,13 +433,16 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
       }
       const value = numberArg(args, 'value');
       const autoResume = boolArg(args, 'autoResume');
+      const feedback = stringArg(args, 'feedback');
       const result = await service.control({
         sessionId: gate.sessionId,
         planId,
         agent: gate.agent,
         action: action as ControlAction,
+        decidedBy: 'command',
         ...(value !== undefined ? { value } : {}),
         ...(autoResume !== undefined ? { autoResume } : {}),
+        ...(feedback !== undefined ? { feedback } : {}),
       });
       return { ok: result.ok !== false, ...result };
     },

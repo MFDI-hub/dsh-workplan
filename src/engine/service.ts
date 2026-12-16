@@ -125,6 +125,8 @@ export interface RunInput10 {
   agent: Agent;
   mode?: 'wait' | 'async';
   signal?: AbortSignal;
+  /** M1: stop after this many node dispatches (step mode). */
+  maxDispatches?: number;
 }
 
 export interface RunResult10 extends RunSummary10 {
@@ -179,7 +181,7 @@ export interface PlanDetail10 extends StatusView10 {
 export interface ControlResult10 {
   ok?: boolean;
   planId: string;
-  action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive';
+  action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
   state: Plan10['state'];
   note: string;
   newPlanId: string | null;
@@ -221,6 +223,7 @@ export class WorkplanService10 {
   private readonly runningRuns = new Map<string, Promise<RunResult10>>();
   private readonly recent = new Map<string, string[]>();
   private readonly handled = new Set<string>();
+  private readonly suggestionMap = new Map<string, { task: string; kind: string; at: number }>();
   private readonly pendingByKey = new Map<string, ActiveChildContext>();
   private readonly activeChildren = new Map<string, ActiveChildContext>();
   private readonly childEndListeners = new Map<string, Set<(info: SubagentRunEndInfo) => void>>();
@@ -755,6 +758,49 @@ export class WorkplanService10 {
     return next();
   }
 
+  private recordSuggestion(payload: PreStepPayload): void {
+    const agent = payload.agent;
+    const sessionId = agent?.session?.id;
+    if (!agent || !sessionId) return;
+    const header = agent.session?.header;
+    if (header?.parentSession || header?.origin === 'subagent') return;
+    const latest = this.latestUserMessage(payload.messages);
+    if (!latest) return;
+    const text = latest.text;
+    if (text.length < 4) return;
+    if (isGoalRoundText(text)) return;
+    if (this.hasActiveGoal(agent)) return;
+    if (isApprovalOrSmallTalk(text) || isDiscussionOnly(text)) return;
+    const triage = triageTask(text);
+    if (triage.kind === 'simple') return;
+    this.suggestionMap.set(sessionId, { task: text.slice(0, 300), kind: triage.kind, at: Date.now() });
+  }
+
+  suggestions(): Array<{ sessionId: string; task: string; kind: string; at: number }> {
+    const now = Date.now();
+    const rows: Array<{ sessionId: string; task: string; kind: string; at: number }> = [];
+    for (const [sessionId, item] of this.suggestionMap) {
+      if (now - item.at > 30 * 60_000) {
+        this.suggestionMap.delete(sessionId);
+        continue;
+      }
+      rows.push({ sessionId, ...item });
+    }
+    return rows;
+  }
+
+  private settlePlanApproval(plan: Plan10): void {
+    if (this.config.planApproval) {
+      plan.approval = { required: true, state: 'pending', decidedAt: null, decidedBy: null, feedback: null };
+      if (plan.state === 'ready' || plan.state === 'awaiting-confirm') {
+        setPlanState(plan, 'awaiting-approval', '计划等待用户批准后才能执行');
+      }
+    } else {
+      plan.approval = { required: false, state: 'approved', decidedAt: null, decidedBy: null, feedback: null };
+      if (plan.state === 'awaiting-confirm') setPlanState(plan, 'ready');
+    }
+  }
+
   private latestUserMessage(messages: readonly UserMessage[]): IncomingMessage | null {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
@@ -780,7 +826,12 @@ export class WorkplanService10 {
   }
 
   private async maybeAutoPlan(payload: PreStepPayload): Promise<void> {
-    if (this.disposed || !this.config.autoTrigger) return;
+    if (this.disposed) return;
+    if (this.config.trigger !== 'auto') {
+      if (this.config.trigger === 'suggest') this.recordSuggestion(payload);
+      return;
+    }
+    if (!this.config.autoTrigger) return;
 
     const agent = payload.agent;
     const sessionId = agent?.session?.id;
@@ -994,7 +1045,9 @@ export class WorkplanService10 {
     plan.notes.push(...answers.map((item) => `用户回答：${item.question} → ${item.answer}`));
     ensureAnswerCoverage(plan);
 
-    if (plan.state === 'awaiting-confirm') setPlanState(plan, 'ready');
+    if (typeof plan.revision !== 'number' || !Number.isFinite(plan.revision)) plan.revision = 1;
+    plan.revision += 1;
+    this.settlePlanApproval(plan);
     return { ok: true };
   }
 
@@ -1183,7 +1236,7 @@ export class WorkplanService10 {
       plan.clarification = [];
       if (resolved.note) plan.notes.push(resolved.note);
       ensureAnswerCoverage(plan);
-      if (plan.state === 'awaiting-confirm') setPlanState(plan, 'ready');
+      this.settlePlanApproval(plan);
       refreshReady(plan);
       this.store.save(plan);
     } else {
@@ -1508,6 +1561,15 @@ export class WorkplanService10 {
     if (levels.length > 0 && !blueprintPending) plan.notes.push(`推理档位分布：${levels.join('、')}`);
     for (const note of capabilityNotes(this.caps)) plan.notes.push(note);
 
+    plan.approvedGateNodes = plan.approvedGateNodes ?? [];
+    if (typeof plan.revision !== 'number' || !Number.isFinite(plan.revision)) plan.revision = 1;
+    if (this.config.planApproval) {
+      plan.approval = { required: true, state: 'pending', decidedAt: null, decidedBy: null, feedback: null };
+      if (plan.state === 'ready') setPlanState(plan, 'awaiting-approval', '计划等待用户批准后才能执行');
+    } else {
+      plan.approval = { required: false, state: 'approved', decidedAt: null, decidedBy: null, feedback: null };
+    }
+
     this.store.save(plan);
     this.store.setSessionPlan(input.sessionId, plan.planId);
     return {
@@ -1565,7 +1627,23 @@ export class WorkplanService10 {
           })),
       };
     }
-    if (plan.state === 'draft' || plan.state === 'awaiting-confirm') {
+    if (plan.approval?.required && plan.approval.state !== 'approved') {
+      if (plan.state === 'ready') setPlanState(plan, 'awaiting-approval', '计划等待用户批准后才能执行');
+      this.store.save(plan);
+      const pendingProgress = planProgress(plan);
+      return {
+        planId: plan.planId,
+        state: plan.state,
+        done: pendingProgress.done,
+        total: pendingProgress.total,
+        blocked: [],
+        waiting: [],
+        summary: '计划等待人工批准：请先批准（/workplan approve 或看板「批准」），再执行',
+        usage: { ...plan.usage },
+        deliverables: [],
+      };
+    }
+    if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') {
       throw new Error('计划还没就绪，不能执行');
     }
 
@@ -1723,6 +1801,8 @@ export class WorkplanService10 {
         },
         ledger: new Ledger10(plan),
         capacity,
+        ...(input.maxDispatches !== undefined ? { maxDispatches: input.maxDispatches } : {}),
+        irreversibleApproval: this.config.irreversibleApproval,
         getCapacity: () => hostCapacity(this.ctx, input.agent, this.config.maxConcurrency),
         maxAttempts: attemptsFor(plan.economyMode ? 'economy' : plan.qualityMode, this.config.maxAttempts),
         rateLimitRetries: this.config.rateLimitRetries,
@@ -2062,6 +2142,12 @@ export class WorkplanService10 {
     const progress = planProgress(plan);
     const done = progress.done;
     const total = progress.total;
+    if (plan.state === 'awaiting-approval') {
+      return '【工作计划】' + plan.planId + ' 等待用户批准（' + done + '/' + total + '）：请让用户在看板点「批准」或发送 /workplan approve；批准前不要调用 dsh_workplan_run。';
+    }
+    if (plan.pendingGateNodeId) {
+      return '【工作计划】' + plan.planId + ' 等待用户批准高风险节点 ' + plan.pendingGateNodeId + '（' + done + '/' + total + '）：批准后继续执行。';
+    }
     if (plan.state === 'ready') {
       return `【工作计划】${plan.planId} 已就绪（${done}/${total}）；调用 dsh_workplan_run 等待全部完成并直接交付。`;
     }
@@ -2153,7 +2239,7 @@ export class WorkplanService10 {
       if (row.sessionOnline || row.runningLive) continue;
       const plan = this.store.load(row.planId);
       if (!plan || plan.state === 'done' || plan.state === 'cancelled') continue;
-      if (['draft', 'awaiting-confirm', 'ready', 'running', 'paused', 'blocked'].includes(plan.state)) {
+      if (['draft', 'awaiting-confirm', 'awaiting-approval', 'ready', 'running', 'paused', 'blocked'].includes(plan.state)) {
         plan.archivedAt = Date.now();
         setPlanState(plan, 'cancelled', '批量归档清理已离线的停滞计划');
         this.store.save(plan);
@@ -2253,16 +2339,187 @@ export class WorkplanService10 {
     };
   }
 
+  async askApproval(input: {
+    sessionId: string;
+    planId: string;
+    agent: Agent;
+  }): Promise<{ ok: boolean; approved: boolean; started: boolean; note: string }> {
+    const plan = this.loadPlan(input.sessionId, input.planId);
+    if (!plan) return { ok: false, approved: false, started: false, note: '找不到计划' };
+    if (!plan.approval?.required || plan.approval.state === 'approved') {
+      return { ok: true, approved: true, started: false, note: '计划无需批准' };
+    }
+    const questions = this.ctx.get('userQuestions');
+    if (!questions || typeof questions.ask !== 'function') {
+      return { ok: true, approved: false, started: false, note: '计划等待批准：请在看板点「批准」或回复「批准」' };
+    }
+    let answer: { answers: Array<{ id?: string; selected?: unknown[]; custom?: string }> };
+    try {
+      answer = await questions.ask({
+        agent: input.agent,
+        questions: [{
+          id: 'plan_approval',
+          question: '批准执行工作计划 ' + plan.planId + ' 吗？共 ' + plan.nodes.filter((node) => node.kind === 'package').length + ' 个包；批准后才会派发子任务。',
+          detail: '批准前不会执行任何节点。',
+          options: [{ label: '批准' }, { label: '拒绝' }],
+          multiSelect: false,
+        }],
+      });
+    } catch (error) {
+      const msg = messageOf(error);
+      if (isNonInteractiveQuestionError(msg)) {
+        return { ok: true, approved: false, started: false, note: '宿主为非交互环境，计划停在等待批准；请在看板或对话中明确批准' };
+      }
+      return { ok: false, approved: false, started: false, note: '批准问答失败：' + msg };
+    }
+    const found = (answer.answers ?? []).find((item) => item.id === 'plan_approval');
+    const selected = (found?.selected ?? []).map((item) => String(item).trim()).filter(Boolean);
+    const custom = String(found?.custom ?? '').trim();
+    const text = custom || selected.join(' ');
+    const approved = /(批准|同意|approve|yes|confirm)/i.test(text) && !/(拒绝|不批准|reject|no)/i.test(text);
+    const result = await this.control({
+      sessionId: input.sessionId,
+      planId: plan.planId,
+      agent: input.agent,
+      action: approved ? 'approve' : 'reject',
+      decidedBy: 'chat',
+      ...(approved ? {} : { feedback: text }),
+    });
+    return { ok: result.ok !== false, approved, started: approved && result.ok !== false, note: result.note };
+  }
+
+  async command(agent: Agent, rawInput: string): Promise<{ kind: 'success' | 'error'; text: string }> {
+    const sessionId = agent?.session?.id;
+    if (!sessionId) return { kind: 'error', text: '当前会话不可用' };
+    const raw = String(rawInput ?? '').trim();
+    if (!raw) return { kind: 'error', text: '用法：/workplan <任务> | approve | reject [原因] | step | hold | resume | cancel | status' };
+    const parts = raw.split(/\s+/);
+    const verb = (parts.shift() ?? '').toLowerCase();
+    const arg = parts.join(' ').trim();
+    const current = () => this.loadPlan(sessionId);
+    if (verb === 'approve' || verb === 'reject' || verb === 'step' || verb === 'hold' || verb === 'resume' || verb === 'cancel' || verb === 'status') {
+      const plan = current();
+      if (!plan) return { kind: 'error', text: '当前会话没有工作计划' };
+      if (verb === 'status') {
+        const progress = planProgress(plan);
+        const approval = plan.approval?.state ? '，批准状态：' + plan.approval.state : '';
+        return { kind: 'success', text: '计划 ' + plan.planId + ' 当前状态 ' + plan.state + '（' + progress.done + '/' + progress.total + '）' + approval };
+      }
+      if (verb === 'approve') {
+        const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'approve', decidedBy: 'command' });
+        return { kind: result.ok === false ? 'error' : 'success', text: result.note };
+      }
+      if (verb === 'reject') {
+        const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'reject', feedback: arg, decidedBy: 'command' });
+        return { kind: result.ok === false ? 'error' : 'success', text: result.note };
+      }
+      if (verb === 'step') {
+        const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'step', decidedBy: 'command' });
+        return { kind: result.ok === false ? 'error' : 'success', text: result.note };
+      }
+      const action = verb === 'hold' ? 'hold' : verb === 'resume' ? 'resume' : 'cancel';
+      const result = await this.control({ sessionId, planId: plan.planId, agent, action, decidedBy: 'command' });
+      return { kind: result.ok === false ? 'error' : 'success', text: result.note };
+    }
+    const decision = await this.planTask({
+      sessionId,
+      agent,
+      task: raw,
+      mode: 'force',
+      qualityMode: this.config.qualityMode,
+      economyMode: this.config.economyMode,
+    });
+    if (!decision.plan) return { kind: 'error', text: decision.note };
+    const plan = decision.plan;
+    if (plan.pendingQuestions.length > 0) {
+      return { kind: 'success', text: '已创建计划 ' + plan.planId + '，还有 ' + plan.pendingQuestions.length + ' 个问题待确认。请打开看板，或让助手弹出确认卡。' };
+    }
+    if (plan.state === 'awaiting-approval') {
+      return { kind: 'success', text: '已创建计划 ' + plan.planId + '，等待你批准。请在看板点「批准」，或发送 /workplan approve。' };
+    }
+    return { kind: 'success', text: '已创建计划 ' + plan.planId + '（' + plan.state + '）。' };
+  }
+
   async control(input: {
     sessionId: string;
     planId?: string;
     agent: Agent;
-    action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive';
+    action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
     value?: number;
     autoResume?: boolean;
+    feedback?: string;
+    decidedBy?: 'command' | 'ui' | 'chat';
   }): Promise<ControlResult10> {
     const plan = this.loadPlan(input.sessionId, input.planId);
     if (!plan) throw new Error('找不到计划');
+
+    if (input.action === 'approve') {
+      const prior = plan.approval;
+      const wasPending = prior?.state === 'pending';
+      const wasRejected = prior?.state === 'rejected';
+      const gateNodeId = plan.pendingGateNodeId;
+      if (!wasPending && !wasRejected && !gateNodeId) {
+        return { ok: true, planId: plan.planId, action: 'approve', state: plan.state, note: '当前计划不需要批准', newPlanId: null };
+      }
+      if (prior && (wasPending || wasRejected)) {
+        plan.approval = { required: prior.required, state: 'approved', decidedAt: Date.now(), decidedBy: input.decidedBy ?? 'command', feedback: null };
+      }
+      if (wasPending && plan.state === 'awaiting-approval') {
+        setPlanState(plan, 'ready', '用户已批准计划');
+      } else if (wasRejected && (plan.state === 'paused' || plan.state === 'awaiting-approval')) {
+        setPlanState(plan, 'ready', '用户重新批准计划');
+      }
+      if (gateNodeId) {
+        delete plan.pendingGateNodeId;
+        plan.approvedGateNodes = [...new Set([...(plan.approvedGateNodes ?? []), gateNodeId])];
+        plan.notes.push('用户已批准高风险节点 ' + gateNodeId);
+      }
+      this.store.save(plan);
+      const canStart = (plan.state === 'ready' || plan.state === 'paused' || plan.state === 'blocked') && plan.pendingQuestions.length === 0;
+      const shouldStart = canStart && input.autoResume !== false && this.isSessionOnline(plan.sessionId);
+      if (shouldStart) {
+        void this.runPlanFor({ sessionId: input.sessionId, planId: plan.planId, agent: input.agent, mode: 'async' }).catch((error) => this.warn('后台执行失败：' + messageOf(error)));
+        return { ok: true, planId: plan.planId, action: 'approve', state: plan.state, note: '已批准，计划开始执行', newPlanId: null };
+      }
+      const note = plan.state === 'running'
+        ? '已批准高风险节点，当前执行将继续'
+        : canStart
+          ? (input.autoResume === false ? '已批准；按请求未自动开始执行' : '已批准；所在会话离线，暂未开始执行')
+          : '已批准；仍有待确认问题或计划尚未就绪';
+      return { ok: true, planId: plan.planId, action: 'approve', state: plan.state, note, newPlanId: null };
+    }
+
+    if (input.action === 'reject') {
+      const feedback = (input.feedback ?? '').trim();
+      plan.approval = {
+        required: plan.approval?.required ?? true,
+        state: 'rejected',
+        decidedAt: Date.now(),
+        decidedBy: input.decidedBy ?? 'command',
+        feedback: feedback || null,
+      };
+      if (plan.state === 'awaiting-approval') {
+        setPlanState(plan, 'paused', feedback ? '用户拒绝计划：' + feedback : '用户拒绝计划');
+      } else {
+        plan.notes.push(feedback ? '用户拒绝计划：' + feedback : '用户拒绝计划');
+      }
+      this.store.save(plan);
+      return { ok: true, planId: plan.planId, action: 'reject', state: plan.state, note: '已拒绝计划，可修改后重新批准或重新拆解', newPlanId: null };
+    }
+
+    if (input.action === 'step') {
+      if (plan.approval?.required && plan.approval.state !== 'approved') {
+        return { ok: false, planId: plan.planId, action: 'step', state: plan.state, note: '计划尚未批准，请先 approve', newPlanId: null };
+      }
+      if (plan.state === 'running') {
+        return { ok: false, planId: plan.planId, action: 'step', state: plan.state, note: '计划正在执行中，稍后再单步', newPlanId: null };
+      }
+      if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') {
+        return { ok: false, planId: plan.planId, action: 'step', state: plan.state, note: '计划还没就绪，不能单步执行', newPlanId: null };
+      }
+      void this.runPlanFor({ sessionId: input.sessionId, planId: plan.planId, agent: input.agent, mode: 'async', maxDispatches: 1 }).catch((error) => this.warn('单步执行失败：' + messageOf(error)));
+      return { ok: true, planId: plan.planId, action: 'step', state: plan.state, note: '已启动单步执行：只运行一个节点后停下', newPlanId: null };
+    }
 
     if (input.action === 'hold') {
       this.aborts.get(plan.planId)?.abort(new Error('HOLD'));

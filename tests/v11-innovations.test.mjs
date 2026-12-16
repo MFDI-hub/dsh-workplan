@@ -120,7 +120,7 @@ test('创新 1：下属主动调用 dsh_workplan_report 交卷 + 当场机检 + 
       return { output: [{ type: 'text', text: '已正式报到并验收通过。' }], stopReason: 'completed' }
     },
   })
-  const service = new WorkplanService10(ctx, {}, join(cwd, '.store'))
+  const service = new WorkplanService10(ctx, { planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service)
   reportTool = tools.find((t) => t.name === 'dsh_workplan_report')
   assert.ok(reportTool)
@@ -217,7 +217,7 @@ test('创新 2：动态工具面瘦身（agent/created 立即裁剪主工具与 
     return origGet(key)
   }
 
-  const service = apply(baseCtx, { storeDir: join(cwd, '.store'), judge: false })
+  const service = apply(baseCtx, { storeDir: join(cwd, '.store'), judge: false, planApproval: false })
   const agent = makeAgent(cwd)
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: '调研情况', mode: 'force' })
   await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
@@ -267,7 +267,7 @@ test('创新 3：dsh_workplan_run 同步零空转（先问答再在同一次调�
     planJson,
     ask: async () => ({ answers: [{ id: 'q1', selected: ['最新'] }] }),
   })
-  const service = new WorkplanService10(ctx, { autoRun: false }, join(cwd, '.store'))
+  const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service)
   const runTool = tools.find((t) => t.name === 'dsh_workplan_run')
   const agent = makeAgent(cwd)
@@ -478,7 +478,7 @@ test('创新 6：真实子会话 Token 账本采集 + 缓存 0.02x 计费权重'
     return origGet(key)
   }
 
-  const service = new WorkplanService10(baseCtx, {}, join(cwd, '.store'))
+  const service = new WorkplanService10(baseCtx, { planApproval: false }, join(cwd, '.store'))
   const agent = makeAgent(cwd)
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
@@ -524,7 +524,7 @@ test('零空转并发汇聚：并发多次 dsh_workplan_run(mode="wait") 共享�
     },
   })
 
-  const service = new WorkplanService10(baseCtx, {}, join(cwd, '.store'))
+  const service = new WorkplanService10(baseCtx, { planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service, baseCtx)
   const runTool = tools.find((t) => t.name === 'dsh_workplan_run')
   assert.ok(runTool)
@@ -595,7 +595,7 @@ test('双兼容派生：扁平 startActivation 报 request required 时自动切
     return origGet(key)
   }
 
-  const service = new WorkplanService10(baseCtx, {}, join(cwd, '.store'))
+  const service = new WorkplanService10(baseCtx, { planApproval: false }, join(cwd, '.store'))
   const agent = makeAgent(cwd)
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: '验证嵌套派活兼容', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
@@ -628,7 +628,7 @@ test('非交互宿主防死锁：userQuestions.ask 报 no user-questions answere
     },
   })
 
-  const service = new WorkplanService10(baseCtx, { autoRun: false }, join(cwd, '.store'))
+  const service = new WorkplanService10(baseCtx, { autoRun: false, planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service, baseCtx)
   const runTool = tools.find((t) => t.name === 'dsh_workplan_run')
   assert.ok(runTool)
@@ -731,7 +731,7 @@ test('真实账本兜底：readSessionTokenUsage 兼容 DSH stream usage，且 s
   const origGet = baseCtx.get
   baseCtx.get = (key) => (key === 'sessions' ? { get: () => undefined } : origGet(key))
 
-  const service = new WorkplanService10(baseCtx, { autoRun: false }, join(cwd, '.store'))
+  const service = new WorkplanService10(baseCtx, { autoRun: false, planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service, baseCtx)
   reportToolRef = tools.find((t) => t.name === 'dsh_workplan_report')
   assert.ok(reportToolRef)

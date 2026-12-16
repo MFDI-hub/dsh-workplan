@@ -57,12 +57,13 @@ export interface CreatePlanInput {
 }
 
 const PLAN_TRANSITIONS: Readonly<Record<PlanState, readonly PlanState[]>> = {
-  draft: ['awaiting-confirm', 'ready', 'cancelled'],
-  'awaiting-confirm': ['ready', 'cancelled'],
-  ready: ['running', 'done', 'cancelled'],
+  draft: ['awaiting-confirm', 'awaiting-approval', 'ready', 'cancelled'],
+  'awaiting-confirm': ['ready', 'awaiting-approval', 'cancelled'],
+  'awaiting-approval': ['ready', 'paused', 'cancelled'],
+  ready: ['running', 'awaiting-approval', 'done', 'cancelled'],
   running: ['paused', 'blocked', 'done', 'cancelled'],
-  paused: ['awaiting-confirm', 'running', 'done', 'cancelled'],
-  blocked: ['awaiting-confirm', 'running', 'done', 'cancelled'],
+  paused: ['awaiting-confirm', 'awaiting-approval', 'ready', 'running', 'done', 'cancelled'],
+  blocked: ['awaiting-confirm', 'awaiting-approval', 'ready', 'running', 'done', 'cancelled'],
   done: [],
   cancelled: [],
 };

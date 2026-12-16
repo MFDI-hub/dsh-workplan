@@ -1,5 +1,6 @@
 // 11.5.0 插件入口：接线、挂钩、路由与严格闭环对账＋信息守恒防偷看。
 import type {
+  Agent,
   AgentCreatedPayload,
   AgentDisposedPayload,
   AgentTurnStoppingPayload,
@@ -24,9 +25,9 @@ export const PROMPT_ORDER = 40;
 
 /** 常驻提示段（≤216 字符、稳定前缀利于 KV Cache） */
 export const PROMPT_SECTION = [
-  'dsh-workplan 11.5.0：复杂任务自动拆「包→车道→归并」，按难度选档＋防重复装配＋热续跑收尾＋从零隔离；简单任务不参与。',
-  '看到【工作计划】时只调一次 dsh_workplan_run 等待全部完成并直接交付；勿重复做子任务。',
-  '待确认调 run；卡住用 control decide/resume。',
+  'dsh-workplan 11.5.0: opt-in only. Never call dsh_workplan_plan unless the user explicitly asks for a workplan (/workplan or equivalent).',
+  'A new plan waits for human approval: while awaiting-approval, tell the user to approve in the dashboard or say approve; do not call dsh_workplan_run.',
+  'After approval, call dsh_workplan_run once and deliver. User says approve/reject/step => dsh_workplan_control.',
 ].join('\n');
 
 const ROOT_TOOLS: ReadonlySet<string> = new Set([
@@ -90,6 +91,7 @@ function plansHandler(service: WorkplanService10): (req: HttpRequest, res: HttpR
       version: PLUGIN_VERSION,
       updatedAt: Date.now(),
       plans: service.listWithLiveness(),
+      suggestions: service.suggestions(),
     });
   };
 }
@@ -128,11 +130,53 @@ function controlHandler(
         });
       }
     }
-    if (!planId || !['run', 'resume', 'hold', 'cancel', 'budget', 'replan', 'archive'].includes(action)) {
+    const ACTIONS = ['run', 'resume', 'hold', 'cancel', 'budget', 'replan', 'archive', 'approve', 'reject', 'step', 'create'];
+    if (!ACTIONS.includes(action)) {
       return sendJson(res, 400, {
         ok: false,
-        error: '需要 planId 与 action（run/resume/hold/cancel/budget/replan/archive/cleanup_stale）',
+        error: '需要 action（run/resume/hold/cancel/budget/replan/archive/approve/reject/step/create/cleanup_stale）',
       });
+    }
+    if (action === 'create') {
+      const task = (url.searchParams.get('task') ?? '').trim();
+      if (!task) return sendJson(res, 400, { ok: false, error: 'create 需要 task' });
+      let createSessionId = url.searchParams.get('sessionId') ?? '';
+      if (!createSessionId) {
+        const online = service.listWithLiveness().find((row) => row.sessionOnline);
+        createSessionId = online?.sessionId ?? '';
+      }
+      const createLive = createSessionId ? ctx.get('agents')?.get(createSessionId) : undefined;
+      if (!createSessionId || !createLive) {
+        return sendJson(res, 409, {
+          ok: false,
+          error: '新建计划需要一个在线会话（请在对话窗口发起，或传入在线 sessionId）',
+        });
+      }
+      try {
+        const decision = await service.planTask({
+          sessionId: createSessionId,
+          agent: createLive,
+          task,
+          mode: 'force',
+          qualityMode: service.config.qualityMode,
+          economyMode: service.config.economyMode,
+        });
+        if (!decision.plan) return sendJson(res, 400, { ok: false, error: decision.note });
+        return sendJson(res, 200, {
+          ok: true,
+          planId: decision.plan.planId,
+          state: decision.plan.state,
+          note: decision.note,
+        });
+      } catch (error) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (!planId) {
+      return sendJson(res, 400, { ok: false, error: '需要 planId' });
     }
     const plan = service.store.load(planId);
     if (!plan) return sendJson(res, 404, { ok: false, error: 'plan not found' });
@@ -142,9 +186,10 @@ function controlHandler(
       rawValue !== null && Number.isFinite(Number(rawValue)) ? Number(rawValue) : undefined;
     const autoResumeParam = url.searchParams.get('autoResume');
     const autoResume = autoResumeParam === '1' || autoResumeParam === 'true';
+    const feedback = url.searchParams.get('feedback') ?? undefined;
     const sessionId = plan.sessionId || 'web';
     const live = ctx.get('agents')?.get(sessionId);
-    if ((action === 'run' || action === 'resume' || action === 'replan') && !live) {
+    if ((action === 'run' || action === 'resume' || action === 'replan' || action === 'step') && !live) {
       return sendJson(res, 409, {
         ok: false,
         error: '这个计划所在的会话已离线；可直接点「归档收走」清理，或回原对话窗口继续。',
@@ -155,9 +200,11 @@ function controlHandler(
         sessionId,
         planId,
         agent: live ?? { id: 'web', session: { id: sessionId, header: {} } },
-        action: action as 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive',
+        action: action as 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step',
+        decidedBy: 'ui',
         ...(value !== undefined ? { value } : {}),
         ...(autoResume ? { autoResume } : {}),
+        ...(feedback !== undefined ? { feedback } : {}),
       });
       if (result.ok === false) {
         return sendJson(res, 400, { ok: false, ...result, error: result.note });
@@ -204,6 +251,34 @@ function installPrompt(ctx: DshContext, service: WorkplanService10): void {
       interpolate: false,
     }),
   );
+}
+
+function installCommands(ctx: DshContext, service: WorkplanService10): void {
+  try {
+    ctx.inject(['commands'], (scope) => {
+      const commands = (scope as unknown as { commands?: { register?: (def: unknown) => unknown } }).commands;
+      if (!commands || typeof commands.register !== 'function') return;
+      const register = commands.register;
+      scope.effect(() => {
+        try {
+          const disposer = register.call(commands, {
+            name: 'workplan',
+            description: 'Opt-in workplan: plan, approve, step, resume',
+            input: {
+              hint: '<task> | approve | reject [reason] | step | hold | resume | status | cancel',
+            },
+            handler: async (input: { agent?: unknown; rawInput?: string }) =>
+              service.command(input.agent as Agent, input.rawInput ?? ''),
+          });
+          return typeof disposer === 'function' ? (disposer as () => void) : undefined;
+        } catch {
+          return undefined;
+        }
+      });
+    });
+  } catch {
+    // Host without a commands service: tools and the rewritten prompt are the fallback.
+  }
 }
 
 function installTools(ctx: DshContext, service: WorkplanService10): void {
@@ -287,6 +362,7 @@ function installHooks(ctx: DshContext, service: WorkplanService10): void {
 export function apply(ctx: DshContext, config: WorkplanConfig10 = {}): WorkplanService10 {
   const service = new WorkplanService10(ctx, config, config.storeDir);
   installPrompt(ctx, service);
+  installCommands(ctx, service);
   installTools(ctx, service);
   installRoutes(ctx, service);
   installHooks(ctx, service);

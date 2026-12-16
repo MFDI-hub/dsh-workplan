@@ -32,12 +32,22 @@ export type EffortSource = 'model' | 'floor' | 'escalated' | 'fallback';
 export type PlanState =
   | 'draft'
   | 'awaiting-confirm'
+  | 'awaiting-approval'
   | 'ready'
   | 'running'
   | 'paused'
   | 'blocked'
   | 'done'
   | 'cancelled';
+
+/** Human approval gate for a new plan (M1). */
+export interface PlanApproval {
+  required: boolean;
+  state: 'pending' | 'approved' | 'rejected';
+  decidedAt: number | null;
+  decidedBy: 'command' | 'ui' | 'chat' | null;
+  feedback: string | null;
+}
 
 /** 节点状态 */
 export type NodeState =
@@ -406,6 +416,14 @@ export interface Plan10 {
   runDir?: string;
   /** 11.4.0：任务原文中用户显式点名允许读取的工作区相对路径白名单 */
   userReferencedPaths?: string[];
+  /** M1: human approval gate for a new plan (legacy plans load pre-approved). */
+  approval?: PlanApproval;
+  /** M1: effort='max' node currently waiting for a per-node human approval. */
+  pendingGateNodeId?: string;
+  /** M1: effort='max' nodes already approved for this plan. */
+  approvedGateNodes?: string[];
+  /** M1: optimistic-concurrency revision reserved for the edit API. */
+  revision?: number;
 }
 
 /* ───────────────────────── 运行期抽象接口 ───────────────────────── */

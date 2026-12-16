@@ -181,7 +181,7 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
       },
     });
 
-    const service = new WorkplanService10(ctx, { autoRun: false }, join(cwd, '.store'));
+    const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'));
     const agent = makeAgent(cwd);
     const decision = await service.planTask({
       sessionId: 's-lazy',
@@ -299,7 +299,7 @@ test('EVI 创新 4：清晰任务默认零打扰直出蓝图；明确要求“�
         ],
       }),
     });
-    const svcClear = new WorkplanService10(ctxClear, { autoRun: false }, join(cwd, '.store1'));
+    const svcClear = new WorkplanService10(ctxClear, { autoRun: false, planApproval: false }, join(cwd, '.store1'));
     const d1 = await svcClear.planTask({
       sessionId: 's-clear',
       agent: makeAgent(cwd),
@@ -378,7 +378,7 @@ test('EVI 创新 4：清晰任务默认零打扰直出蓝图；明确要求“�
         ],
       }),
     });
-    const svcConfirm = new WorkplanService10(ctxConfirm, { autoRun: false }, join(cwd, '.store2'));
+    const svcConfirm = new WorkplanService10(ctxConfirm, { autoRun: false, planApproval: false }, join(cwd, '.store2'));
     const d2 = await svcConfirm.planTask({
       sessionId: 's-confirm',
       agent: makeAgent(cwd),
@@ -495,7 +495,7 @@ test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问�
       },
     });
 
-    const service = new WorkplanService10(ctx, { autoRun: false }, join(cwd, '.store'));
+    const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'));
     const agent = makeAgent(cwd);
     const decision = await service.planTask({
       sessionId: 's-followup',
