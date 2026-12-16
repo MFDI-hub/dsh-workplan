@@ -148,15 +148,15 @@ test('工具：7 个工具（含主动报到与兼容别名）；plan 返回车�
   ])
 })
 
-test('宿主接线：3 条新路由、7 个工具、提示段版本 11.5.0', () => {
+test('宿主接线：4 条路由、7 个工具、提示段版本 11.5.0', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-host-'))
   const ctx = fakeCtx(cwd)
   apply(ctx, { storeDir: join(cwd, '.store'), planApproval: false })
   assert.equal(ctx.registeredTools.length, 7)
-  assert.equal(ctx.routes.length, 3)
+  assert.equal(ctx.routes.length, 4)
   assert.deepEqual(
     ctx.routes.map((route) => route.path),
-    ['/dsh-workplan/v11/plans', '/dsh-workplan/v11/control', '/dsh-workplan/v11/artifact'],
+    ['/dsh-workplan/v11/plans', '/dsh-workplan/v11/control', '/dsh-workplan/v11/artifact', '/dsh-workplan/v11/plan'],
   )
   assert.equal(ctx.sections.length, 1)
   assert.equal(ctx.contexts.length, 1)

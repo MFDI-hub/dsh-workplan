@@ -8,9 +8,10 @@
 import type { Agent, ContentBlock, ToolDefinition, ToolRunContext } from './host-types.js';
 import type { WorkplanService10 } from './service.js';
 import { isRecord } from './types.js';
+import type { EditOp } from './types.js';
 
 type ToolValue = Record<string, unknown>;
-type ControlAction = 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
+type ControlAction = 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step' | 'iterate' | 'edit' | 'save_template';
 
 function textBlock(text: string): ContentBlock {
   return { type: 'text', text };
@@ -151,6 +152,7 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
       mode: { type: 'string', enum: ['auto', 'force'], description: '默认 auto' },
       qualityMode: { type: 'string', enum: ['quality', 'balanced', 'economy'], description: '质量目标' },
       economyMode: { type: 'boolean', description: '省钱：归并不评审、返修更少' },
+      template: { type: 'string', description: '可选：生命周期模板 id（quick-3phase/bugfix/research-report/dsh-plugin/sdlc-full 或用户模板）' },
     },
     required: ['task'],
     run: async (args, exec) => {
@@ -165,6 +167,7 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
         service.config.qualityMode,
       );
       const economyMode = boolArg(args, 'economyMode');
+      const template = stringArg(args, 'template');
       const decision = await service.planTask({
         sessionId: gate.sessionId,
         agent: gate.agent,
@@ -172,6 +175,7 @@ export function createPlanTool(service: WorkplanService10): ToolDefinition {
         mode,
         qualityMode,
         ...(economyMode !== undefined ? { economyMode } : {}),
+        ...(template ? { templateId: template } : {}),
       });
       if (!decision.plan) {
         return { ok: true, decision: decision.decision, triage: decision.triage, note: decision.note };
@@ -377,12 +381,12 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
   return defineTool({
     name: 'dsh_workplan_control',
     description:
-      '暂停/继续/取消/改预算/重拆/归档/批准/拒绝/单步。计划需先经用户批准（用户说批准→approve；拒绝→reject 并带 feedback；单步→step）。节点失败先用 resume 重试；只有计划结构本身错了才用 replan；停滞旧计划可用 archive 归档。',
+      '暂停/继续/取消/改预算/重拆/归档/批准/拒绝/单步/迭代/编辑/存为模板。计划需先经用户批准（用户说批准→approve；拒绝→reject 并带 feedback；单步→step；完成计划用户给反馈→iterate 并带 feedback；编辑需求/任务/阶段/门控/预算/风险→edit 并带 baseRevision 与 edits；保存当前计划为模板→save_template 并带 name）。节点失败先用 resume 重试；只有计划结构本身错了才用 replan。',
     properties: {
       planId: { type: 'string', description: '计划 id；缺省用当前会话的活计划' },
       action: {
         type: 'string',
-        enum: ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step'],
+        enum: ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step', 'iterate', 'edit', 'save_template'],
         description: '动作',
       },
       value: { type: 'number', description: '预算 token（仅 budget 用）' },
@@ -390,6 +394,22 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
       feedback: { type: 'string', description: '拒绝理由（仅 reject 用）' },
       question: { type: 'string', description: '计划卡住后需要用户决策的问题（仅 decide 用）' },
       options: { type: 'array', items: { type: 'string' }, description: '决策选项（仅 decide 用，可空）' },
+      baseRevision: { type: 'number', description: '编辑时的基础修订号（仅 edit 用）' },
+      edits: {
+        type: 'array',
+        description: '编辑操作数组（仅 edit 用）',
+        items: {
+          type: 'object',
+          properties: {
+            op: { type: 'string', enum: ['update', 'add', 'remove', 'reorder'] },
+            target: { type: 'string' },
+            id: { type: 'string' },
+            nodeId: { type: 'string' },
+            value: { description: '编辑内容' },
+          },
+        },
+      },
+      name: { type: 'string', description: '模板名称（仅 save_template 用）' },
     },
     required: ['action'],
     run: async (args, exec) => {
@@ -398,7 +418,7 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
       const action = enumArg(
         args,
         'action',
-        ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step'] as const,
+        ['run', 'hold', 'resume', 'cancel', 'budget', 'replan', 'decide', 'archive', 'approve', 'reject', 'step', 'iterate', 'edit', 'save_template'] as const,
         'hold',
       );
       const planId = stringArg(args, 'planId') ?? service.currentPlanId(gate.sessionId) ?? undefined;
@@ -433,16 +453,25 @@ export function createControlTool(service: WorkplanService10): ToolDefinition {
       }
       const value = numberArg(args, 'value');
       const autoResume = boolArg(args, 'autoResume');
+      if (action === 'edit') {
+        const baseRevision = numberArg(args, 'baseRevision');
+        if (baseRevision === undefined) return fail('BAD_ARGS', 'edit 需要 baseRevision');
+        if (!Array.isArray(args.edits)) return fail('BAD_ARGS', 'edit 需要 edits 数组');
+        const edited = await service.edit({ planId, baseRevision, actor: 'command', ops: args.edits as EditOp[] });
+        return { ...edited };
+      }
       const feedback = stringArg(args, 'feedback');
+      const name = stringArg(args, 'name');
       const result = await service.control({
         sessionId: gate.sessionId,
         planId,
         agent: gate.agent,
-        action: action as ControlAction,
+        action: action as Exclude<ControlAction, 'edit'>,
         decidedBy: 'command',
         ...(value !== undefined ? { value } : {}),
         ...(autoResume !== undefined ? { autoResume } : {}),
         ...(feedback !== undefined ? { feedback } : {}),
+        ...(name !== undefined ? { name } : {}),
       });
       return { ok: result.ok !== false, ...result };
     },

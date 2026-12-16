@@ -51,6 +51,9 @@ import {
   setPlanState,
 } from './plan.js';
 import type { PackageDraft } from './plan.js';
+import { applyEditOps, EDITABLE_STATES, PlanEditError } from './edit.js';
+import { applyTemplateToPlan, getTemplate, listTemplates, saveUserTemplate, templateToPlanParts } from './templates.js';
+import { ensureLifecycle } from './lifecycle.js';
 import { stableId } from './ids.js';
 import { parsePlanPayload, planWithModel, preflightQuestions } from './planner.js';
 import type { ModelCall } from './planner.js';
@@ -95,6 +98,13 @@ import type {
   Triage,
   UsageDelta,
   WorkNode,
+  ChangeActor,
+  ChangeRecord,
+  EditOp,
+  ChecklistItem,
+  Phase,
+  Gate,
+  Risk,
 } from './types.js';
 
 export interface PlanDecision10 {
@@ -102,7 +112,7 @@ export interface PlanDecision10 {
   triage: Triage;
   plan: Plan10 | null;
   note: string;
-  strategy: 'model' | 'fallback' | 'reuse' | 'none';
+  strategy: 'model' | 'fallback' | 'reuse' | 'template' | 'none';
 }
 
 export interface PlanTaskInput10 {
@@ -117,6 +127,8 @@ export interface PlanTaskInput10 {
   existingAnswers?: PlanAnswer[];
   existingAssumptions?: string[];
   priorUnderstanding?: string;
+  /** M2: lifecycle template id (instantiated deterministically when it ships packages). */
+  templateId?: string;
 }
 
 export interface RunInput10 {
@@ -176,12 +188,23 @@ export interface PlanDetail10 extends StatusView10 {
   reconciledByHost: boolean;
   budgetShort: boolean;
   recommendedBudget?: number;
+  name: string;
+  templateId: string;
+  phases: NonNullable<Plan10['phases']>;
+  gates: NonNullable<Plan10['gates']>;
+  risks: NonNullable<Plan10['risks']>;
+  changeLog: NonNullable<Plan10['changeLog']>;
+  feedback: NonNullable<Plan10['feedback']>;
+  revision: number;
+  parentPlanId?: string;
+  pendingPhaseGateId?: string;
+  approval?: Plan10['approval'];
 }
 
 export interface ControlResult10 {
   ok?: boolean;
   planId: string;
-  action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
+  action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step' | 'iterate' | 'save_template';
   state: Plan10['state'];
   note: string;
   newPlanId: string | null;
@@ -191,6 +214,17 @@ export interface ControlResult10 {
 interface IncomingMessage {
   text: string;
   id: string | null;
+}
+
+export interface EditResult10 {
+  ok: boolean;
+  planId: string;
+  revision: number;
+  state: Plan10['state'];
+  note: string;
+  code?: string;
+  status?: number;
+  changes?: ChangeRecord['changes'];
 }
 
 export interface AskOutcome {
@@ -1303,6 +1337,12 @@ export class WorkplanService10 {
     const text = cleanTaskText(input.task);
     let triage = triageTask(text);
     const mode = input.mode === 'force' ? 'force' : 'auto';
+    const templateId = (input.templateId ?? '').trim();
+    const selectedTemplate = templateId ? getTemplate(templateId) : null;
+    if (templateId && !selectedTemplate) {
+      return { decision: 'skip', triage, plan: null, note: '模板不存在：' + templateId, strategy: 'none' };
+    }
+    const templateInstantiated = Boolean(selectedTemplate && selectedTemplate.packages.length > 0);
     let preUsage: ModelUsage | null = null;
     let preRequests = 0;
 
@@ -1358,7 +1398,7 @@ export class WorkplanService10 {
 
     let packages: PackageDraft[] = [];
     let requirements: Requirement[] = [];
-    let strategy: 'model' | 'fallback' = 'fallback';
+    let strategy: 'model' | 'fallback' | 'template' = 'fallback';
     let intent = text.slice(0, 200);
     let usage: ModelUsage | null = null;
     let planRequests = 0;
@@ -1370,7 +1410,15 @@ export class WorkplanService10 {
     let blueprintPending = false;
     let usedLegacyPreflight = false;
 
-    if (selection && this.caps.llm) {
+    if (selectedTemplate && templateInstantiated) {
+      const parts = templateToPlanParts(selectedTemplate, text);
+      packages = parts.packages;
+      requirements = parts.requirements;
+      strategy = 'template';
+      intent = text.slice(0, 200);
+    }
+
+    if (!templateInstantiated && selection && this.caps.llm) {
       const textParts: string[] = [];
       if (input.context?.trim()) {
         textParts.push(`【最近对话（只作上下文，不要重复执行）】\n${input.context.trim().slice(0, 1_500)}`);
@@ -1493,6 +1541,7 @@ export class WorkplanService10 {
     if (questions.length === 0 && carriedAnswers.length === 0) {
       questions = this.explicitClarification(text, assumptions, deepUnderstanding);
     }
+    if (templateInstantiated) questions = [];
 
     const finalRequirements = carriedAnswers.length > 0 ? mergeRequirements(requirements, carriedAnswers) : requirements;
     const budgetOverride: Partial<{ maxTokens: number; reserveTokens: number }> = {
@@ -1560,6 +1609,11 @@ export class WorkplanService10 {
     const levels = [...new Set(plan.nodes.filter((node) => node.kind !== 'merge').map((node) => node.effort))];
     if (levels.length > 0 && !blueprintPending) plan.notes.push(`推理档位分布：${levels.join('、')}`);
     for (const note of capabilityNotes(this.caps)) plan.notes.push(note);
+
+    plan.name = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (selectedTemplate) plan.templateId = selectedTemplate.id;
+    if (selectedTemplate) applyTemplateToPlan(plan, selectedTemplate);
+    ensureLifecycle(plan);
 
     plan.approvedGateNodes = plan.approvedGateNodes ?? [];
     if (typeof plan.revision !== 'number' || !Number.isFinite(plan.revision)) plan.revision = 1;
@@ -1639,6 +1693,22 @@ export class WorkplanService10 {
         blocked: [],
         waiting: [],
         summary: '计划等待人工批准：请先批准（/workplan approve 或看板「批准」），再执行',
+        usage: { ...plan.usage },
+        deliverables: [],
+      };
+    }
+    const pendingPhaseGate = (plan.gates ?? []).find((gate) => gate.id === plan.pendingPhaseGateId);
+    if (plan.state === 'gate-pending' || (pendingPhaseGate && pendingPhaseGate.state !== 'approved')) {
+      this.store.save(plan);
+      const pg = planProgress(plan);
+      return {
+        planId: plan.planId,
+        state: plan.state,
+        done: pg.done,
+        total: pg.total,
+        blocked: [],
+        waiting: [],
+        summary: '计划等待阶段门批准：' + (plan.pendingPhaseGateId ?? '') + '，先 approve 或 reject',
         usage: { ...plan.usage },
         deliverables: [],
       };
@@ -2145,6 +2215,13 @@ export class WorkplanService10 {
     if (plan.state === 'awaiting-approval') {
       return '【工作计划】' + plan.planId + ' 等待用户批准（' + done + '/' + total + '）：请让用户在看板点「批准」或发送 /workplan approve；批准前不要调用 dsh_workplan_run。';
     }
+    if (plan.state === 'gate-pending' || plan.pendingPhaseGateId) {
+      const gateId = plan.pendingPhaseGateId ?? '';
+      const gate = (plan.gates ?? []).find((item) => item.id === gateId);
+      const phase = gate ? (plan.phases ?? []).find((item) => item.id === gate.phaseId) : undefined;
+      const label = phase ? phase.name : gateId;
+      return '【工作计划】' + plan.planId + ' 等待阶段门批准：' + label + '（' + gateId + '）。请让用户在看板批准（或 /workplan approve），也可拒绝；批准前不要继续执行。';
+    }
     if (plan.pendingGateNodeId) {
       return '【工作计划】' + plan.planId + ' 等待用户批准高风险节点 ' + plan.pendingGateNodeId + '（' + done + '/' + total + '）：批准后继续执行。';
     }
@@ -2283,6 +2360,17 @@ export class WorkplanService10 {
       reconciledByHost: plan.reconciledByHost === true,
       budgetShort: budgetInfo.budgetShort,
       ...(budgetInfo.recommendedBudget !== undefined ? { recommendedBudget: budgetInfo.recommendedBudget } : {}),
+      name: plan.name ?? '',
+      templateId: plan.templateId ?? '',
+      phases: plan.phases ?? [],
+      gates: plan.gates ?? [],
+      risks: plan.risks ?? [],
+      changeLog: plan.changeLog ?? [],
+      feedback: plan.feedback ?? [],
+      revision: plan.revision ?? 1,
+      ...(plan.parentPlanId ? { parentPlanId: plan.parentPlanId } : {}),
+      ...(plan.pendingPhaseGateId ? { pendingPhaseGateId: plan.pendingPhaseGateId } : {}),
+      ...(plan.approval ? { approval: plan.approval } : {}),
       nodes: plan.nodes.map((node) => ({
         id: node.id,
         kind: node.kind,
@@ -2309,6 +2397,8 @@ export class WorkplanService10 {
         failure: node.failure,
         budget: node.budget,
         coverage: node.coverage ?? [],
+        phaseId: node.phaseId ?? null,
+        priority: node.priority ?? null,
       })),
     };
   }
@@ -2337,6 +2427,177 @@ export class WorkplanService10 {
       notes: plan.notes.slice(-10),
       decisions: plan.decisions.slice(-6),
     };
+  }
+
+  templates(): Array<Record<string, unknown>> {
+    return listTemplates().map((template) => ({
+      id: template.id,
+      name: template.name,
+      description: template.description,
+      builtin: template.builtin === true,
+      phases: template.phases.map((phase) => ({ id: phase.id, kind: phase.kind, name: phase.name, exitGate: phase.exitGate })),
+      packages: template.packages.map((item) => ({ title: item.title, deliverable: item.deliverable, phaseId: item.phaseId ?? null, effort: item.effort })),
+    }));
+  }
+
+  async edit(input: { planId: string; baseRevision: number; actor?: ChangeActor; ops: EditOp[] }): Promise<EditResult10> {
+    const plan = this.store.load(input.planId);
+    if (!plan) {
+      return { ok: false, planId: input.planId, revision: 0, state: 'cancelled', note: '找不到计划', code: 'NOT_FOUND', status: 404 };
+    }
+    const revision = typeof plan.revision === 'number' && Number.isFinite(plan.revision) ? plan.revision : 1;
+    if (typeof input.baseRevision !== 'number' || input.baseRevision !== revision) {
+      return {
+        ok: false,
+        planId: plan.planId,
+        revision,
+        state: plan.state,
+        note: '计划已被修改（当前修订 ' + revision + '），请刷新后重试',
+        code: 'STALE_REVISION',
+        status: 409,
+      };
+    }
+    if (!EDITABLE_STATES.includes(plan.state)) {
+      return {
+        ok: false,
+        planId: plan.planId,
+        revision,
+        state: plan.state,
+        note: '计划当前状态 ' + plan.state + ' 不可编辑（仅 draft/awaiting-approval/paused/gate-pending 可编辑）',
+        code: 'PLAN_LOCKED',
+        status: 423,
+      };
+    }
+    try {
+      const edited = applyEditOps(plan, input.ops, input.actor ?? 'ui');
+      this.store.save(edited.plan);
+      return {
+        ok: true,
+        planId: plan.planId,
+        revision: edited.plan.revision ?? revision + 1,
+        state: edited.plan.state,
+        note: '已保存修改',
+        changes: edited.record.changes,
+      };
+    } catch (error) {
+      if (error instanceof PlanEditError) {
+        return { ok: false, planId: plan.planId, revision, state: plan.state, note: error.message, code: error.code, status: error.status };
+      }
+      throw error;
+    }
+  }
+
+  async iterate(input: { sessionId: string; planId: string; agent: Agent; feedback?: string; decidedBy?: 'command' | 'ui' | 'chat' }): Promise<ControlResult10> {
+    const plan = this.loadPlan(input.sessionId, input.planId);
+    if (!plan) throw new Error('找不到计划');
+    if (plan.state !== 'done') {
+      return { ok: false, planId: plan.planId, action: 'iterate', state: plan.state, note: '只有已完成的计划才能迭代', newPlanId: null };
+    }
+    const feedback = (input.feedback ?? '').trim();
+    if (!feedback) {
+      return { ok: false, planId: plan.planId, action: 'iterate', state: plan.state, note: '需要迭代反馈（feedback）', newPlanId: null };
+    }
+    const task = plan.task + '\n\n【迭代反馈必须落实】\n' + feedback;
+    const created = await this.planTask({
+      sessionId: input.sessionId,
+      agent: input.agent,
+      task,
+      mode: 'force',
+      context: plan.intent,
+      ...(plan.answers && plan.answers.length > 0 ? { existingAnswers: plan.answers } : {}),
+      ...(plan.assumptions && plan.assumptions.length > 0 ? { existingAssumptions: plan.assumptions } : {}),
+      ...(plan.deepUnderstanding ? { priorUnderstanding: plan.deepUnderstanding } : {}),
+      ...(plan.templateId ? { templateId: plan.templateId } : {}),
+    });
+    if (!created.plan) {
+      return { ok: false, planId: plan.planId, action: 'iterate', state: plan.state, note: '迭代计划创建失败：' + created.note, newPlanId: null };
+    }
+    const child = created.plan;
+    child.parentPlanId = plan.planId;
+    child.feedback = [...(plan.feedback ?? []), { at: Date.now(), text: feedback, source: input.decidedBy ?? 'command' }];
+    const reused = this.reuseDoneNodes(plan, child);
+    child.notes.push('迭代自 ' + plan.planId + '；复用已完成节点 ' + reused + ' 个');
+    this.recordIterationRetrospective(plan, child, feedback);
+    this.store.save(child);
+    return {
+      ok: true,
+      planId: plan.planId,
+      action: 'iterate',
+      state: plan.state,
+      note: '已创建迭代计划 ' + child.planId + '（复用 ' + reused + ' 个已完成节点）',
+      newPlanId: child.planId,
+    };
+  }
+
+  private recordIterationRetrospective(parent: Plan10, child: Plan10, feedback: string): void {
+    try {
+      const path = join(this.store.dir, 'lessons.jsonl');
+      mkdirSync(this.store.dir, { recursive: true });
+      appendFileSync(
+        path,
+        JSON.stringify({
+          at: Date.now(),
+          kind: 'iteration',
+          planId: parent.planId,
+          childPlanId: child.planId,
+          engineVersion: child.engineVersion,
+          feedback: feedback.slice(0, 500),
+        }) + '\n',
+        'utf8',
+      );
+    } catch {
+      // ignore retrospective write failures
+    }
+  }
+
+  saveTemplateFromPlan(planId: string, name: string): ControlResult10 {
+    const plan = this.store.load(planId);
+    if (!plan) throw new Error('找不到计划');
+    const cleanName = name.trim();
+    if (!cleanName) {
+      return { ok: false, planId, action: 'save_template', state: plan.state, note: '需要模板名称', newPlanId: null };
+    }
+    const id = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'user-template';
+    const phases = (plan.phases ?? []).map((phase) => ({
+      id: phase.id,
+      kind: phase.kind,
+      name: phase.name,
+      exitGate: phase.exitGate,
+      checklist: phase.checklist.map((item) => ({ text: item.text, required: item.required })),
+    }));
+    const packages: PackageDraft[] = [];
+    for (const node of plan.nodes) {
+      if (node.kind !== 'package') continue;
+      packages.push({
+        title: node.title,
+        goal: node.goal,
+        inputs: node.inputs,
+        deliverable: node.deliverable,
+        acceptance: node.acceptance.map((item) => ({ ...item })),
+        quality: node.quality,
+        readOnly: node.readOnly,
+        workload: node.workload,
+        taskKind: node.taskKind,
+        difficulty: 3,
+        effort: node.effort,
+        effortReason: node.effortReason,
+        covers: node.covers ?? [],
+        steps: node.steps,
+        dependsOnLanes: [],
+        phaseId: node.phaseId ?? 'phase-1',
+        dependsOn: [],
+        mergeCovers: [],
+        lanes: [],
+      });
+    }
+    const file = saveUserTemplate({
+      id,
+      name: cleanName,
+      description: 'Saved from plan ' + plan.planId,
+      phases,
+      packages,
+    });
+    return { ok: true, planId: plan.planId, action: 'save_template', state: plan.state, note: '已保存模板 ' + id + ' 到 ' + file, newPlanId: null };
   }
 
   async askApproval(input: {
@@ -2392,18 +2653,33 @@ export class WorkplanService10 {
     const sessionId = agent?.session?.id;
     if (!sessionId) return { kind: 'error', text: '当前会话不可用' };
     const raw = String(rawInput ?? '').trim();
-    if (!raw) return { kind: 'error', text: '用法：/workplan <任务> | approve | reject [原因] | step | hold | resume | cancel | status' };
+    if (!raw) return { kind: 'error', text: '用法：/workplan <任务> [--template id] | approve | reject [原因] | step | hold | resume | cancel | status | iterate <反馈> | templates | save-template <名称>' };
     const parts = raw.split(/\s+/);
     const verb = (parts.shift() ?? '').toLowerCase();
     const arg = parts.join(' ').trim();
     const current = () => this.loadPlan(sessionId);
-    if (verb === 'approve' || verb === 'reject' || verb === 'step' || verb === 'hold' || verb === 'resume' || verb === 'cancel' || verb === 'status') {
+    if (verb === 'templates') {
+      const list = this.templates();
+      if (list.length === 0) return { kind: 'success', text: '没有可用模板' };
+      return { kind: 'success', text: list.map((item) => String(item.id) + ' — ' + String(item.name)).join('\n') };
+    }
+    if (verb === 'approve' || verb === 'reject' || verb === 'step' || verb === 'hold' || verb === 'resume' || verb === 'cancel' || verb === 'status' || verb === 'iterate' || verb === 'save-template' || verb === 'save_template') {
       const plan = current();
       if (!plan) return { kind: 'error', text: '当前会话没有工作计划' };
       if (verb === 'status') {
         const progress = planProgress(plan);
         const approval = plan.approval?.state ? '，批准状态：' + plan.approval.state : '';
-        return { kind: 'success', text: '计划 ' + plan.planId + ' 当前状态 ' + plan.state + '（' + progress.done + '/' + progress.total + '）' + approval };
+        const template = plan.templateId ? '，模板：' + plan.templateId : '';
+        return { kind: 'success', text: '计划 ' + plan.planId + ' 当前状态 ' + plan.state + '（' + progress.done + '/' + progress.total + '）' + approval + template };
+      }
+      if (verb === 'iterate') {
+        const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'iterate', feedback: arg, decidedBy: 'command' });
+        return { kind: result.ok === false ? 'error' : 'success', text: result.note };
+      }
+      if (verb === 'save-template' || verb === 'save_template') {
+        if (!arg) return { kind: 'error', text: '用法：/workplan save-template <名称>' };
+        const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'save_template', name: arg, decidedBy: 'command' });
+        return { kind: result.ok === false ? 'error' : 'success', text: result.note };
       }
       if (verb === 'approve') {
         const result = await this.control({ sessionId, planId: plan.planId, agent, action: 'approve', decidedBy: 'command' });
@@ -2421,44 +2697,65 @@ export class WorkplanService10 {
       const result = await this.control({ sessionId, planId: plan.planId, agent, action, decidedBy: 'command' });
       return { kind: result.ok === false ? 'error' : 'success', text: result.note };
     }
+    let taskText = raw;
+    let templateId: string | undefined;
+    const match = /(?:^|\s)--template(?:\s+|=)(\S+)/.exec(raw);
+    if (match && match[1]) {
+      templateId = match[1];
+      const matched = match[0];
+      const at = match.index ?? 0;
+      taskText = (raw.slice(0, at) + ' ' + raw.slice(at + matched.length)).replace(/\s+/g, ' ').trim();
+    }
     const decision = await this.planTask({
       sessionId,
       agent,
-      task: raw,
+      task: taskText || raw,
       mode: 'force',
       qualityMode: this.config.qualityMode,
       economyMode: this.config.economyMode,
+      ...(templateId ? { templateId } : {}),
     });
     if (!decision.plan) return { kind: 'error', text: decision.note };
     const plan = decision.plan;
+    const templateNote = plan.templateId ? '（模板 ' + plan.templateId + '）' : '';
     if (plan.pendingQuestions.length > 0) {
-      return { kind: 'success', text: '已创建计划 ' + plan.planId + '，还有 ' + plan.pendingQuestions.length + ' 个问题待确认。请打开看板，或让助手弹出确认卡。' };
+      return { kind: 'success', text: '已创建计划 ' + plan.planId + templateNote + '，还有 ' + plan.pendingQuestions.length + ' 个问题待确认。请打开看板，或让助手弹出确认卡。' };
     }
     if (plan.state === 'awaiting-approval') {
-      return { kind: 'success', text: '已创建计划 ' + plan.planId + '，等待你批准。请在看板点「批准」，或发送 /workplan approve。' };
+      return { kind: 'success', text: '已创建计划 ' + plan.planId + templateNote + '，等待你批准。请在看板点「批准」，或发送 /workplan approve。' };
     }
-    return { kind: 'success', text: '已创建计划 ' + plan.planId + '（' + plan.state + '）。' };
+    return { kind: 'success', text: '已创建计划 ' + plan.planId + templateNote + '（' + plan.state + '）。' };
   }
 
   async control(input: {
     sessionId: string;
     planId?: string;
     agent: Agent;
-    action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step';
+    action: 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step' | 'iterate' | 'save_template';
     value?: number;
     autoResume?: boolean;
     feedback?: string;
+    name?: string;
     decidedBy?: 'command' | 'ui' | 'chat';
   }): Promise<ControlResult10> {
     const plan = this.loadPlan(input.sessionId, input.planId);
     if (!plan) throw new Error('找不到计划');
+
+    if (input.action === 'iterate') {
+      return this.iterate({ sessionId: input.sessionId, planId: plan.planId, agent: input.agent, ...(input.feedback !== undefined ? { feedback: input.feedback } : {}), ...(input.decidedBy !== undefined ? { decidedBy: input.decidedBy } : {}) });
+    }
+    if (input.action === 'save_template') {
+      return this.saveTemplateFromPlan(plan.planId, input.name ?? input.feedback ?? '');
+    }
 
     if (input.action === 'approve') {
       const prior = plan.approval;
       const wasPending = prior?.state === 'pending';
       const wasRejected = prior?.state === 'rejected';
       const gateNodeId = plan.pendingGateNodeId;
-      if (!wasPending && !wasRejected && !gateNodeId) {
+      const phaseGateId = plan.pendingPhaseGateId;
+      const phaseGate = phaseGateId ? (plan.gates ?? []).find((gate) => gate.id === phaseGateId) : undefined;
+      if (!wasPending && !wasRejected && !gateNodeId && !(phaseGate && phaseGate.state !== 'approved')) {
         return { ok: true, planId: plan.planId, action: 'approve', state: plan.state, note: '当前计划不需要批准', newPlanId: null };
       }
       if (prior && (wasPending || wasRejected)) {
@@ -2468,6 +2765,27 @@ export class WorkplanService10 {
         setPlanState(plan, 'ready', '用户已批准计划');
       } else if (wasRejected && (plan.state === 'paused' || plan.state === 'awaiting-approval')) {
         setPlanState(plan, 'ready', '用户重新批准计划');
+      }
+      if (phaseGate && phaseGate.state !== 'approved') {
+        const gatePhase = (plan.phases ?? []).find((item) => item.id === phaseGate.phaseId);
+        const unchecked = (gatePhase?.checklist ?? []).filter((item) => item.required && !item.checked);
+        if (unchecked.length > 0) {
+          return {
+            ok: false,
+            planId: plan.planId,
+            action: 'approve',
+            state: plan.state,
+            note: '阶段门还有必勾清单未完成：' + unchecked.map((item) => item.text).join('；'),
+            newPlanId: null,
+          };
+        }
+        phaseGate.state = 'approved';
+        phaseGate.decidedAt = Date.now();
+        phaseGate.decidedBy = input.decidedBy ?? 'command';
+        phaseGate.feedback = null;
+        delete plan.pendingPhaseGateId;
+        plan.notes.push('用户已批准阶段门 ' + phaseGate.id);
+        if (plan.state === 'gate-pending' || plan.state === 'paused') setPlanState(plan, 'ready', '阶段门已批准，继续执行');
       }
       if (gateNodeId) {
         delete plan.pendingGateNodeId;
@@ -2491,6 +2809,21 @@ export class WorkplanService10 {
 
     if (input.action === 'reject') {
       const feedback = (input.feedback ?? '').trim();
+      const phaseGateId = plan.pendingPhaseGateId;
+      const phaseGate = phaseGateId ? (plan.gates ?? []).find((gate) => gate.id === phaseGateId) : undefined;
+      if (phaseGate && phaseGate.state !== 'approved') {
+        phaseGate.state = 'rejected';
+        phaseGate.decidedAt = Date.now();
+        phaseGate.decidedBy = input.decidedBy ?? 'command';
+        phaseGate.feedback = feedback || null;
+        if (plan.state === 'gate-pending') {
+          setPlanState(plan, 'paused', feedback ? '用户拒绝阶段门：' + feedback : '用户拒绝阶段门');
+        } else {
+          plan.notes.push(feedback ? '用户拒绝阶段门：' + feedback : '用户拒绝阶段门');
+        }
+        this.store.save(plan);
+        return { ok: true, planId: plan.planId, action: 'reject', state: plan.state, note: '已拒绝阶段门，可修改后重新批准', newPlanId: null };
+      }
       plan.approval = {
         required: plan.approval?.required ?? true,
         state: 'rejected',

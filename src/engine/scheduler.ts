@@ -39,6 +39,7 @@ import { criticalPath, lanesOf, readyNodes } from './graph.js';
 import { routeRepair } from './repair-router.js';
 import { typedChecks } from './verify.js';
 import { detectDeliverableCorruption } from './assemble.js';
+import { advancePhaseGates, ensureLifecycle } from './lifecycle.js';
 
 export type { ExecutorResult, JudgeResult, MergeRunner, NodeExecutor, NodeJudge, NodeVerifier, RunSummary10 } from './types.js';
 
@@ -1027,9 +1028,10 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
   if (plan.state === 'cancelled') throw new Error('计划已取消，不能再执行');
   if (plan.state === 'done') return summarize(plan);
   if (plan.nodes.length === 0) throw new Error('计划没有节点');
-  if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') throw new Error('计划还没就绪');
+  if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval' || plan.state === 'gate-pending') throw new Error('计划还没就绪');
 
   enterRunning(plan);
+  ensureLifecycle(plan);
 
   const signal = deps.signal;
   const maxCapacity = Math.max(1, Math.min(MAX_PARALLEL, Math.floor(deps.capacity || 1)));
@@ -1049,7 +1051,17 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
     if (deps.maxDispatches !== undefined && dispatches >= deps.maxDispatches) break;
 
     refreshReady(plan);
-    const ready = dispatchOrder(plan, readyNodes(plan.nodes)).filter((node) => !inFlight.has(node.id));
+    const phaseAdvance = advancePhaseGates(plan);
+    if (phaseAdvance.blockedGateId) {
+      plan.pendingPhaseGateId = phaseAdvance.blockedGateId;
+      setPlanState(plan, 'gate-pending', '等待阶段门批准：' + phaseAdvance.blockedGateId);
+      deps.persist?.();
+      break;
+    }
+    const allowedPhaseId = phaseAdvance.allowedPhaseId;
+    const ready = dispatchOrder(plan, readyNodes(plan.nodes))
+      .filter((node) => !inFlight.has(node.id))
+      .filter((node) => allowedPhaseId === null ? false : (!node.phaseId || node.phaseId === allowedPhaseId));
     const liveCap = deps.getCapacity ? Math.max(1, Math.min(MAX_PARALLEL, Math.floor(deps.getCapacity()))) : maxCapacity;
     const effectiveCap = Math.min(congestion.current, liveCap);
     const remainingDispatches = deps.maxDispatches !== undefined
@@ -1119,6 +1131,14 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
   }
 
   refreshReady(plan);
+
+  const postLoopState: string = plan.state;
+  if (postLoopState === 'gate-pending' || plan.pendingPhaseGateId) {
+    if (postLoopState !== 'gate-pending' && plan.pendingPhaseGateId) {
+      setPlanState(plan, 'gate-pending', '等待阶段门批准：' + plan.pendingPhaseGateId);
+    }
+    return summarize(plan);
+  }
 
   const gateNodeId = plan.pendingGateNodeId;
   if (

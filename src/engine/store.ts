@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { EffortLevel, Plan10, WorkNode } from './types.js';
 import { EFFORT_LEVELS, ENGINE_VERSION, SCHEMA_VERSION, isRecord, numOf } from './types.js';
 import { planProgress } from './plan.js';
+import { ensureLifecycle } from './lifecycle.js';
 
 export interface PlanIndexRow {
   planId: string;
@@ -140,6 +141,12 @@ function normalizePlan(plan: Plan10): Plan10 {
     ? plan.approvedGateNodes.filter((id): id is string => typeof id === 'string')
     : [];
   if (typeof plan.revision !== 'number' || !Number.isFinite(plan.revision)) plan.revision = 1;
+  plan.schemaVersion = SCHEMA_VERSION;
+  if (!plan.name) plan.name = String(plan.task ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!Array.isArray(plan.risks)) plan.risks = [];
+  if (!Array.isArray(plan.changeLog)) plan.changeLog = [];
+  if (!Array.isArray(plan.feedback)) plan.feedback = [];
+  ensureLifecycle(plan);
   return plan;
 }
 

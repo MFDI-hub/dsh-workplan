@@ -8,7 +8,7 @@
 //   5) 原生对接 DSH 0.3.0-rc.1 tools.guard、sendMessage 热续跑与生命周期对账。
 
 /** schema 版本号；11.5.0 沿用 11，兼容现有看板与旧档 */
-export const SCHEMA_VERSION = 11 as const;
+export const SCHEMA_VERSION = 12 as const;
 
 /** 引擎版本：写进计划，标识本次规划与执行所用的引擎版本 */
 export const ENGINE_VERSION = '11.5.0' as const;
@@ -33,6 +33,7 @@ export type PlanState =
   | 'draft'
   | 'awaiting-confirm'
   | 'awaiting-approval'
+  | 'gate-pending'
   | 'ready'
   | 'running'
   | 'paused'
@@ -47,6 +48,79 @@ export interface PlanApproval {
   decidedAt: number | null;
   decidedBy: 'command' | 'ui' | 'chat' | null;
   feedback: string | null;
+}
+
+/** Lifecycle phase kinds (FR5). */
+export type PhaseKind =
+  | 'requirements'
+  | 'planning'
+  | 'design'
+  | 'implementation'
+  | 'testing'
+  | 'deployment'
+  | 'maintenance'
+  | 'review'
+  | 'custom';
+
+export type GatePolicy = 'auto' | 'notify' | 'approve';
+export type ChangeActor = 'ui' | 'command' | 'model' | 'system' | 'auto' | 'chat';
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  required: boolean;
+  checked: boolean;
+}
+
+export interface Phase {
+  id: string;
+  kind: PhaseKind;
+  name: string;
+  exitGate: GatePolicy;
+  checklist: ChecklistItem[];
+}
+
+export interface Gate {
+  id: string;
+  phaseId: string;
+  state: 'pending' | 'approved' | 'rejected';
+  decidedAt: number | null;
+  decidedBy: ChangeActor | null;
+  feedback: string | null;
+}
+
+export interface Risk {
+  id: string;
+  text: string;
+  severity: 'low' | 'medium' | 'high';
+}
+
+export interface ChangeRecord {
+  at: number;
+  actor: ChangeActor;
+  revision: number;
+  summary: string;
+  changes: Array<{
+    target: string;
+    id?: string;
+    op: string;
+    before?: unknown;
+    after?: unknown;
+  }>;
+}
+
+export interface EditOp {
+  op: 'update' | 'add' | 'remove' | 'reorder';
+  target: 'plan' | 'requirement' | 'package' | 'lane' | 'task' | 'acceptance' | 'phase' | 'gate' | 'budget' | 'risk' | 'checklist';
+  id?: string;
+  nodeId?: string;
+  value?: unknown;
+}
+
+export interface PlanFeedback {
+  at: number;
+  text: string;
+  source?: ChangeActor;
 }
 
 /** 节点状态 */
@@ -203,6 +277,10 @@ export interface TaskDraft {
   dependsOnLanes: number[];
   /** 可选能力标签（缺失时按 taskKind / readOnly / goal 自动推导最小白名单） */
   capabilities?: CapabilityTag[];
+  /** Lifecycle phase this task belongs to (assigned by template or default lifecycle). */
+  phaseId?: string;
+  /** Optional user priority for ordering; not required for execution. */
+  priority?: 'low' | 'medium' | 'high';
 }
 
 export type LaneDraft = TaskDraft;
@@ -323,6 +401,10 @@ export interface WorkNode {
   capabilities?: CapabilityTag[];
   /** 11.4.0 节点完成时 0 Token 提取的产物信息守恒指纹 */
   manifest?: ArtifactManifest;
+  /** M2: lifecycle phase assigned to this node. */
+  phaseId?: string;
+  /** M2: optional priority metadata. */
+  priority?: 'low' | 'medium' | 'high';
 }
 
 export interface Triage {
@@ -424,6 +506,24 @@ export interface Plan10 {
   approvedGateNodes?: string[];
   /** M1: optimistic-concurrency revision reserved for the edit API. */
   revision?: number;
+  /** M2: editable plan display name. */
+  name?: string;
+  /** M2: lifecycle template used to create this plan. */
+  templateId?: string;
+  /** M2: ordered lifecycle phases. */
+  phases?: Phase[];
+  /** M2: exit gates keyed by phaseId. */
+  gates?: Gate[];
+  /** M2: editable risks. */
+  risks?: Risk[];
+  /** M3: human edit change log. */
+  changeLog?: ChangeRecord[];
+  /** M2: gate id waiting for human approval (phase gate), while state is gate-pending. */
+  pendingPhaseGateId?: string;
+  /** M3: parent plan for iterations. */
+  parentPlanId?: string;
+  /** M3: accumulated iteration feedback. */
+  feedback?: PlanFeedback[];
 }
 
 /* ───────────────────────── 运行期抽象接口 ───────────────────────── */

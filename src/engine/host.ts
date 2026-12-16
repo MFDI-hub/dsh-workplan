@@ -17,6 +17,8 @@ import type {
 import { WorkplanService10 } from './service.js';
 import type { WorkplanConfig10 } from './config.js';
 import { createWorkplanTools10 } from './tools.js';
+import { isRecord } from './types.js';
+import type { EditOp } from './types.js';
 
 export const name = 'dsh-workplan';
 export const inject = ['tools', 'systemPrompt', 'llm'] as const;
@@ -92,6 +94,7 @@ function plansHandler(service: WorkplanService10): (req: HttpRequest, res: HttpR
       updatedAt: Date.now(),
       plans: service.listWithLiveness(),
       suggestions: service.suggestions(),
+      templates: service.templates(),
     });
   };
 }
@@ -130,7 +133,7 @@ function controlHandler(
         });
       }
     }
-    const ACTIONS = ['run', 'resume', 'hold', 'cancel', 'budget', 'replan', 'archive', 'approve', 'reject', 'step', 'create'];
+    const ACTIONS = ['run', 'resume', 'hold', 'cancel', 'budget', 'replan', 'archive', 'approve', 'reject', 'step', 'create', 'iterate', 'save_template'];
     if (!ACTIONS.includes(action)) {
       return sendJson(res, 400, {
         ok: false,
@@ -153,6 +156,7 @@ function controlHandler(
         });
       }
       try {
+        const template = url.searchParams.get('template') ?? undefined;
         const decision = await service.planTask({
           sessionId: createSessionId,
           agent: createLive,
@@ -160,6 +164,7 @@ function controlHandler(
           mode: 'force',
           qualityMode: service.config.qualityMode,
           economyMode: service.config.economyMode,
+          ...(template ? { templateId: template } : {}),
         });
         if (!decision.plan) return sendJson(res, 400, { ok: false, error: decision.note });
         return sendJson(res, 200, {
@@ -187,9 +192,10 @@ function controlHandler(
     const autoResumeParam = url.searchParams.get('autoResume');
     const autoResume = autoResumeParam === '1' || autoResumeParam === 'true';
     const feedback = url.searchParams.get('feedback') ?? undefined;
+    const name = url.searchParams.get('name') ?? undefined;
     const sessionId = plan.sessionId || 'web';
     const live = ctx.get('agents')?.get(sessionId);
-    if ((action === 'run' || action === 'resume' || action === 'replan' || action === 'step') && !live) {
+    if ((action === 'run' || action === 'resume' || action === 'replan' || action === 'step' || action === 'iterate') && !live) {
       return sendJson(res, 409, {
         ok: false,
         error: '这个计划所在的会话已离线；可直接点「归档收走」清理，或回原对话窗口继续。',
@@ -200,16 +206,81 @@ function controlHandler(
         sessionId,
         planId,
         agent: live ?? { id: 'web', session: { id: sessionId, header: {} } },
-        action: action as 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step',
+        action: action as 'run' | 'hold' | 'resume' | 'cancel' | 'budget' | 'replan' | 'archive' | 'approve' | 'reject' | 'step' | 'iterate' | 'save_template',
         decidedBy: 'ui',
         ...(value !== undefined ? { value } : {}),
         ...(autoResume ? { autoResume } : {}),
         ...(feedback !== undefined ? { feedback } : {}),
+        ...(name !== undefined ? { name } : {}),
       });
       if (result.ok === false) {
         return sendJson(res, 400, { ok: false, ...result, error: result.note });
       }
       return sendJson(res, 200, result);
+    } catch (error) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+}
+
+async function readJsonBody(req: HttpRequest): Promise<unknown> {
+  const record = req as unknown as {
+    body?: unknown;
+    json?: () => Promise<unknown>;
+    on?: (event: string, handler: (...args: unknown[]) => void) => void;
+  };
+  if (record.body !== undefined) {
+    return typeof record.body === 'string' ? JSON.parse(record.body) : record.body;
+  }
+  if (typeof record.json === 'function') return record.json();
+  if (typeof record.on === 'function') {
+    return await new Promise((resolve, reject) => {
+      const chunks: Uint8Array[] = [];
+      const timer = setTimeout(() => reject(new Error('request body timeout')), 5_000);
+      record.on!('data', (chunk: unknown) => {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array));
+      });
+      record.on!('end', () => {
+        clearTimeout(timer);
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch (error) {
+          reject(error);
+        }
+      });
+      record.on!('error', (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+  throw new Error('no request body available');
+}
+
+function planPatchHandler(service: WorkplanService10): (req: HttpRequest, res: HttpResponse) => Promise<void> {
+  return async (req, res) => {
+    if (methodOf(req) !== 'PATCH') return methodNotAllowed(res, 'PATCH');
+    const url = urlOf(req);
+    const planId = url.searchParams.get('planId') ?? '';
+    if (!planId) return sendJson(res, 400, { ok: false, error: '需要 planId' });
+    let payload: unknown;
+    try {
+      const inline = url.searchParams.get('payload');
+      payload = inline ? JSON.parse(inline) : await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+    }
+    if (!isRecord(payload)) return sendJson(res, 400, { ok: false, error: '请求体必须是对象' });
+    const rawRevision = payload.baseRevision ?? url.searchParams.get('baseRevision');
+    const baseRevision = typeof rawRevision === 'number' ? rawRevision : Number(rawRevision);
+    const ops = Array.isArray(payload.ops) ? payload.ops : Array.isArray(payload.edits) ? payload.edits : null;
+    if (!ops) return sendJson(res, 400, { ok: false, error: '需要 ops 数组' });
+    try {
+      const result = await service.edit({ planId, baseRevision, actor: 'ui', ops: ops as EditOp[] });
+      return sendJson(res, result.ok ? 200 : result.status ?? 400, result);
     } catch (error) {
       return sendJson(res, 400, {
         ok: false,
@@ -265,7 +336,7 @@ function installCommands(ctx: DshContext, service: WorkplanService10): void {
             name: 'workplan',
             description: 'Opt-in workplan: plan, approve, step, resume',
             input: {
-              hint: '<task> | approve | reject [reason] | step | hold | resume | status | cancel',
+              hint: '<task> [--template id] | approve | reject [reason] | step | hold | resume | status | cancel | iterate [feedback] | templates | save-template <name>',
             },
             handler: async (input: { agent?: unknown; rawInput?: string }) =>
               service.command(input.agent as Agent, input.rawInput ?? ''),
@@ -293,6 +364,7 @@ function installRoutes(ctx: DshContext, service: WorkplanService10): void {
     registerRoute(scope, '/dsh-workplan/v11/plans', plansHandler(service));
     registerRoute(scope, '/dsh-workplan/v11/control', controlHandler(service, ctx));
     registerRoute(scope, '/dsh-workplan/v11/artifact', artifactHandler(service));
+    registerRoute(scope, '/dsh-workplan/v11/plan', planPatchHandler(service));
   });
 }
 
@@ -377,5 +449,6 @@ export const meta = {
     '/dsh-workplan/v11/plans',
     '/dsh-workplan/v11/control',
     '/dsh-workplan/v11/artifact',
+    '/dsh-workplan/v11/plan',
   ],
 };

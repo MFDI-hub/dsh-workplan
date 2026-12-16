@@ -60,10 +60,11 @@ const PLAN_TRANSITIONS: Readonly<Record<PlanState, readonly PlanState[]>> = {
   draft: ['awaiting-confirm', 'awaiting-approval', 'ready', 'cancelled'],
   'awaiting-confirm': ['ready', 'awaiting-approval', 'cancelled'],
   'awaiting-approval': ['ready', 'paused', 'cancelled'],
+  'gate-pending': ['ready', 'running', 'paused', 'cancelled'],
   ready: ['running', 'awaiting-approval', 'done', 'cancelled'],
-  running: ['paused', 'blocked', 'done', 'cancelled'],
-  paused: ['awaiting-confirm', 'awaiting-approval', 'ready', 'running', 'done', 'cancelled'],
-  blocked: ['awaiting-confirm', 'awaiting-approval', 'ready', 'running', 'done', 'cancelled'],
+  running: ['paused', 'blocked', 'gate-pending', 'done', 'cancelled'],
+  paused: ['awaiting-confirm', 'awaiting-approval', 'gate-pending', 'ready', 'running', 'done', 'cancelled'],
+  blocked: ['awaiting-confirm', 'awaiting-approval', 'gate-pending', 'ready', 'running', 'done', 'cancelled'],
   done: [],
   cancelled: [],
 };
@@ -180,6 +181,8 @@ export function packageToNode(draft: PackageDraft, index: number, total: number)
     verify: null,
     failure: null,
     nonce: newNonce(),
+    ...(draft.phaseId ? { phaseId: draft.phaseId } : {}),
+    ...(draft.priority ? { priority: draft.priority } : {}),
   };
   applyEffort(node, draft.effort);
   return node;
@@ -227,6 +230,7 @@ function laneToNode(
     verify: null,
     failure: null,
     nonce: newNonce(),
+    ...(pkg.phaseId ? { phaseId: pkg.phaseId } : {}),
   };
   applyEffort(node, draft.effort);
   return node;
@@ -264,6 +268,7 @@ function mergeToNode(pkg: WorkNode, packageIndex: number, lanes: readonly WorkNo
     verify: null,
     failure: null,
     nonce: newNonce(),
+    ...(pkg.phaseId ? { phaseId: pkg.phaseId } : {}),
     ...(assemble ? { assemble } : {}),
   };
 }

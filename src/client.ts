@@ -152,6 +152,27 @@ const LOCALE: Record<'zh' | 'en', Record<string, string>> = {
     reject: '拒绝',
     stepMode: '单步执行',
     newPlan: '新建计划',
+    editPlan: '编辑计划',
+    templatesTab: '模板',
+    changesTab: '变更记录',
+    feedbackTab: '迭代反馈',
+    planName: '计划名称',
+    budgetLimit: '预算上限',
+    requirementsLabel: '需求',
+    addRequirement: '添加需求',
+    phasesLabel: '阶段与门控',
+    exitGateLabel: '阶段门策略',
+    risksLabel: '风险',
+    addRisk: '添加风险',
+    advancedLabel: '高级编辑（JSON 操作数组，用于任务/验收/阶段等）',
+    iterate: '迭代',
+    saveAsTemplate: '保存为模板',
+    createFromTemplate: '用此模板新建',
+    editableLocked: '当前状态不可直接编辑，保存会被拒绝',
+    stageChecklist: '阶段门清单',
+    requiredMark: '必选',
+    checklistHint: '必选清单全部勾选后才能批准该阶段。',
+    close: '关闭',
     suggestionTitle: '看起来是多步骤任务',
     suggestionCreate: '创建工作计划',
     suggestionDismiss: '忽略',
@@ -261,6 +282,27 @@ const LOCALE: Record<'zh' | 'en', Record<string, string>> = {
     reject: 'Reject',
     stepMode: 'Run one step',
     newPlan: 'New plan',
+    editPlan: 'Edit plan',
+    templatesTab: 'Templates',
+    changesTab: 'Changes',
+    feedbackTab: 'Feedback',
+    planName: 'Plan name',
+    budgetLimit: 'Budget limit',
+    requirementsLabel: 'Requirements',
+    addRequirement: 'Add requirement',
+    phasesLabel: 'Phases & gates',
+    exitGateLabel: 'Exit gate',
+    risksLabel: 'Risks',
+    addRisk: 'Add risk',
+    advancedLabel: 'Advanced (JSON ops array for tasks/acceptance/phases, etc.)',
+    iterate: 'Iterate',
+    saveAsTemplate: 'Save as template',
+    createFromTemplate: 'Create from template',
+    editableLocked: 'Not editable in this state; save will be rejected',
+    stageChecklist: 'Stage gate checklist',
+    requiredMark: 'required',
+    checklistHint: 'Check all required items before approving this gate.',
+    close: 'Close',
     suggestionTitle: 'Looks like a multi-step task',
     suggestionCreate: 'Create workplan',
     suggestionDismiss: 'Dismiss',
@@ -341,6 +383,7 @@ interface StateMeta {
 const PLAN_STATES: Record<string, StateMeta> = {
   'awaiting-confirm': { label: '需要你确认', hint: '有一个关键问题需要你先回答，计划才能继续。', tone: 'warn', icon: 'alert' },
   'awaiting-approval': { label: '等待你批准', hint: '计划已生成，批准后才会开始派活；也可以单步执行或拒绝。', tone: 'warn', icon: 'alert' },
+  'gate-pending': { label: '等待批准阶段', hint: '一个阶段已完成，确认后才能进入下一阶段。', tone: 'warn', icon: 'alert' },
   ready: { label: '已准备好', hint: '计划已经生成，点一下「开始执行」就开工。', tone: 'accent', icon: 'play' },
   running: { label: '正在执行', hint: '正在按计划做事；不用一直盯着，有问题会提示你。', tone: 'busy', icon: 'clock' },
   paused: { label: '已暂停', hint: '计划停在当前进度；点「继续执行」会从断点接着做。', tone: 'idle', icon: 'pause' },
@@ -434,7 +477,7 @@ interface PlanNodeView {
   deliverable: string
   state: string
   dependsOn: string[]
-  acceptance: Array<{ id: string; text: string }>
+  acceptance: Array<{ id: string; text: string; check?: Record<string, unknown> }>
   readOnly: boolean
   workload: string
   taskKind: string
@@ -449,11 +492,70 @@ interface PlanNodeView {
   verify: { passed?: boolean; gaps?: string[] } | null
   failure: { message?: string; publicMessage?: string } | null
   budget: { used?: number; maxTokens?: number; estimated?: number } | null
+  phaseId?: string | null
+  priority?: string | null
 }
 
 interface PlanAnswerView {
   question: string
   answer: string
+}
+
+interface ChecklistItemView {
+  id: string
+  text: string
+  required: boolean
+  checked: boolean
+}
+
+interface PhaseView {
+  id: string
+  kind: string
+  name: string
+  exitGate: string
+  checklist: ChecklistItemView[]
+}
+
+interface GateView {
+  id: string
+  phaseId: string
+  state: string
+  feedback?: string
+}
+
+interface RiskView {
+  id: string
+  text: string
+  severity: string
+}
+
+interface ChangeLogView {
+  at: number
+  actor: string
+  revision: number
+  summary: string
+  changes?: unknown[]
+}
+
+interface FeedbackView {
+  at: number
+  text: string
+  source?: string
+}
+
+interface ApprovalView {
+  required: boolean
+  state: string
+  feedback?: string
+}
+
+interface TemplateRow {
+  id: string
+  name: string
+  description: string
+  builtin: boolean
+  phaseCount: number
+  packageCount: number
 }
 
 interface PlanDetailView {
@@ -486,6 +588,17 @@ interface PlanDetailView {
   reconciledByHost?: boolean
   budgetShort?: boolean
   recommendedBudget?: number
+  name?: string
+  templateId?: string
+  phases: PhaseView[]
+  gates: GateView[]
+  risks: RiskView[]
+  changeLog: ChangeLogView[]
+  feedback: FeedbackView[]
+  revision: number
+  parentPlanId?: string
+  pendingPhaseGateId?: string
+  approval?: ApprovalView
 }
 
 interface NodeGroups {
@@ -602,9 +715,13 @@ function reportViewOf(raw: unknown): NodeReportView | null {
   }
 }
 
-function acceptanceOf(raw: unknown): Array<{ id: string; text: string }> {
+function acceptanceOf(raw: unknown): Array<{ id: string; text: string; check?: Record<string, unknown> }> {
   return Array.isArray(raw)
-    ? raw.filter(isRecord).map((entry) => ({ id: textOf(entry.id), text: textOf(entry.text) }))
+    ? raw.filter(isRecord).map((entry) => ({
+        id: textOf(entry.id),
+        text: textOf(entry.text),
+        ...(isRecord(entry.check) ? { check: { ...entry.check } } : {}),
+      }))
     : []
 }
 
@@ -639,6 +756,8 @@ function nodeViewOf(item: Record<string, unknown>): PlanNodeView {
     budget: isRecord(item.budget)
       ? { used: numOf(item.budget.used), maxTokens: numOf(item.budget.maxTokens), estimated: numOf(item.budget.estimated) }
       : null,
+    phaseId: textOf(item.phaseId) || null,
+    priority: textOf(item.priority) || null,
   }
 }
 
@@ -680,6 +799,72 @@ function usageOf(raw: unknown): PlanDetailView['usage'] {
     cacheWriteTokens: numOf(raw.cacheWriteTokens),
     estimatedTokens: numOf(raw.estimatedTokens),
   }
+}
+
+function checklistOf(raw: unknown): ChecklistItemView[] {
+  if (!Array.isArray(raw)) return []
+  const items: ChecklistItemView[] = []
+  raw.filter(isRecord).forEach((item, index) => {
+    const text = textOf(item.text)
+    if (!text) return
+    items.push({
+      id: textOf(item.id) || 'chk-' + (index + 1),
+      text,
+      required: boolOf(item.required),
+      checked: boolOf(item.checked),
+    })
+  })
+  return items
+}
+
+function phasesOf(raw: unknown): PhaseView[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map((item, index) => ({
+    id: textOf(item.id) || 'phase-' + (index + 1),
+    kind: textOf(item.kind) || 'custom',
+    name: textOf(item.name) || 'Phase ' + (index + 1),
+    exitGate: textOf(item.exitGate) || 'auto',
+    checklist: checklistOf(item.checklist),
+  }))
+}
+
+function gatesOf(raw: unknown): GateView[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map((item, index) => ({
+    id: textOf(item.id) || 'gate-' + (index + 1),
+    phaseId: textOf(item.phaseId),
+    state: textOf(item.state) || 'pending',
+    ...(textOf(item.feedback) ? { feedback: textOf(item.feedback) } : {}),
+  }))
+}
+
+function risksOf(raw: unknown): RiskView[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map((item, index) => ({
+    id: textOf(item.id) || 'K' + (index + 1),
+    text: textOf(item.text),
+    severity: textOf(item.severity) || 'medium',
+  }))
+}
+
+function changeLogOf(raw: unknown): ChangeLogView[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map((item) => ({
+    at: numOf(item.at),
+    actor: textOf(item.actor) || 'ui',
+    revision: numOf(item.revision),
+    summary: textOf(item.summary),
+    changes: Array.isArray(item.changes) ? item.changes : [],
+  }))
+}
+
+function feedbackOf(raw: unknown): FeedbackView[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).map((item) => ({
+    at: numOf(item.at),
+    text: textOf(item.text),
+    ...(textOf(item.source) ? { source: textOf(item.source) } : {}),
+  }))
 }
 
 function normalizeDetail(raw: unknown): PlanDetailView | null {
@@ -726,6 +911,25 @@ function normalizeDetail(raw: unknown): PlanDetailView | null {
     ...(typeof plan.budgetShort === 'boolean' ? { budgetShort: plan.budgetShort } : {}),
     ...(typeof plan.recommendedBudget === 'number' && Number.isFinite(plan.recommendedBudget)
       ? { recommendedBudget: plan.recommendedBudget }
+      : {}),
+    name: textOf(plan.name),
+    templateId: textOf(plan.templateId),
+    phases: phasesOf(plan.phases),
+    gates: gatesOf(plan.gates),
+    risks: risksOf(plan.risks),
+    changeLog: changeLogOf(plan.changeLog),
+    feedback: feedbackOf(plan.feedback),
+    revision: numOf(plan.revision, 1),
+    ...(textOf(plan.parentPlanId) ? { parentPlanId: textOf(plan.parentPlanId) } : {}),
+    ...(textOf(plan.pendingPhaseGateId) ? { pendingPhaseGateId: textOf(plan.pendingPhaseGateId) } : {}),
+    ...(isRecord(plan.approval)
+      ? {
+          approval: {
+            required: boolOf(plan.approval.required),
+            state: textOf(plan.approval.state) || 'pending',
+            ...(textOf(plan.approval.feedback) ? { feedback: textOf(plan.approval.feedback) } : {}),
+          },
+        }
       : {}),
   }
 }
@@ -820,6 +1024,8 @@ function primaryActionOf(detail: PlanDetailView): PrimaryAction | null {
   switch (detail.state) {
     case 'awaiting-approval':
       return { label: LOCALE.zh.approve ?? '批准执行', action: 'approve', tone: 'primary', help: '点一下批准计划；批准后才会开始派活。' }
+    case 'gate-pending':
+      return { label: LOCALE.zh.approve ?? '批准执行', action: 'approve', tone: 'primary', help: '点一下批准这个阶段门；勾选必选清单后才能批准。' }
     case 'ready':
       return { label: LOCALE.zh.run ?? '开始执行', action: 'run', tone: 'primary', help: '点一下就开始执行。' }
     case 'running':
@@ -853,6 +1059,8 @@ function nodeDisplayTitle(node: PlanNodeView): string {
 function nowDoingText(detail: PlanDetailView, running: readonly PlanNodeView[]): string {
   if (running.length > 0) return running.slice(0, 2).map(nodeDisplayTitle).join('、')
   switch (detail.state) {
+    case 'gate-pending':
+      return '这个阶段已经完成，正在等待你批准阶段门。'
     case 'awaiting-approval':
       return '计划已经生成，正在等待你批准，还没有开始执行。'
     case 'done':
@@ -878,6 +1086,8 @@ function nowDoingText(detail: PlanDetailView, running: readonly PlanNodeView[]):
 
 function needYouText(detail: PlanDetailView): string {
   switch (detail.state) {
+    case 'gate-pending':
+      return '请检查阶段门清单并批准，或拒绝并说明原因。'
     case 'awaiting-approval':
       return '请先批准这个计划；也可以点「单步执行」只跑一个环节，或拒绝并说明原因。'
     case 'awaiting-confirm': {
@@ -1484,6 +1694,9 @@ function MorePanel(props: {
     h(
       'div',
       { className: 'wp-more-body' },
+      detail.state === 'done'
+        ? h(Button, { variant: 'outline', icon: 'refresh', onClick: () => props.onAction('iterate'), className: 'wp-more-btn' }, props.t('iterate'))
+        : null,
       canManage ? h(Button, { variant: 'outline', icon: 'sliders', onClick: props.onBudget, className: 'wp-more-btn' }, props.t('budgetTitle')) : null,
       canManage ? h(Button, { variant: 'outline', icon: 'refresh', onClick: props.onReplan, className: 'wp-more-btn' }, props.t('replan')) : null,
       h(Button, { variant: 'outline', icon: 'list', onClick: props.onShowTech, className: 'wp-more-btn' }, props.t('tech')),
@@ -1502,6 +1715,7 @@ function HeroCard(props: {
   onBudget?: () => void
   onShowTech?: () => void
   onRefresh?: () => void
+  onToggleChecklist?: (phaseId: string, checklist: ChecklistItemView[]) => void
   busy: boolean
 }): any {
   const detail = props.detail
@@ -1514,6 +1728,12 @@ function HeroCard(props: {
   const stageCount = detail.nodes.filter((node) => node.kind === 'package').length
   const answers = detail.answers ?? []
   const pendingQuestions = detail.pendingQuestions ?? []
+  const pendingGate = detail.pendingPhaseGateId
+    ? (detail.gates ?? []).find((gate) => gate.id === detail.pendingPhaseGateId)
+    : null
+  const gatePhase = pendingGate
+    ? (detail.phases ?? []).find((phase) => phase.id === pendingGate.phaseId)
+    : null
 
   return h(
     'section',
@@ -1565,12 +1785,38 @@ function HeroCard(props: {
         : h('div', { className: 'wp-primary-note' }, nowDoingText(detail, running)),
       primary ? h('span', { className: 'wp-action-help' }, primary.help) : null,
     ),
-    detail.state === 'awaiting-approval'
+    (detail.state === 'awaiting-approval' || detail.state === 'gate-pending')
       ? h(
           'div',
           { className: 'wp-callout-actions' },
-          h(Button, { variant: 'outline', icon: 'play', disabled: props.busy, onClick: () => props.onAction('step') }, props.t('stepMode')),
+          detail.state === 'awaiting-approval'
+            ? h(Button, { variant: 'outline', icon: 'play', disabled: props.busy, onClick: () => props.onAction('step') }, props.t('stepMode'))
+            : null,
           h(Button, { variant: 'danger-ghost', disabled: props.busy, onClick: () => props.onAction('reject') }, props.t('reject')),
+        )
+      : null,
+    gatePhase
+      ? h(
+          'div',
+          { className: 'wp-callout tone-warn' },
+          h('div', { className: 'wp-callout-title' }, props.t('stageChecklist') + ': ' + gatePhase.name),
+          gatePhase.checklist.map((item, index) =>
+            h(
+              'label',
+              { key: item.id, style: { display: 'flex', alignItems: 'center', gap: '6px', margin: '4px 0' } },
+              h('input', {
+                type: 'checkbox',
+                checked: item.checked,
+                disabled: props.busy,
+                onChange: (event: any) => {
+                  const next = gatePhase.checklist.map((entry, idx) => idx === index ? { ...entry, checked: event.target.checked } : entry)
+                  props.onToggleChecklist?.(gatePhase.id, next)
+                },
+              }),
+              h('span', null, item.text + (item.required ? ' (' + props.t('requiredMark') + ')' : '')),
+            ),
+          ),
+          h('div', { className: 'wp-callout-hint' }, props.t('checklistHint')),
         )
       : null,
     answers.length > 0
@@ -2352,6 +2598,457 @@ function Toast(props: { toast: DashboardToast | null }): any {
   )
 }
 
+function EditPlanDialog(props: {
+  t: TranslateFn
+  detail: PlanDetailView
+  templates: TemplateRow[]
+  initialTab: string
+  busy: boolean
+  onClose: () => void
+  onSaveOps: (ops: unknown[]) => Promise<string | null>
+  onCreateFromTemplate: (task: string, templateId: string) => Promise<void>
+  onSaveTemplate: (name: string) => Promise<void>
+}): any {
+  const React = ReactImpl!
+  const [tab, setTab] = React.useState<string>(props.initialTab || 'edit')
+  const [name, setName] = React.useState<string>(props.detail.name ?? '')
+  const [budget, setBudget] = React.useState<string>(String(props.detail.budget.maxTokens ?? 120000))
+  const [requirements, setRequirements] = React.useState(props.detail.requirements.map((item) => ({ ...item })))
+  const [phases, setPhases] = React.useState(props.detail.phases.map((phase) => ({
+    ...phase,
+    checklist: phase.checklist.map((item) => ({ ...item })),
+  })))
+  const [risks, setRisks] = React.useState(props.detail.risks.map((item) => ({ ...item })))
+  const [nodes, setNodes] = React.useState<any[]>(props.detail.nodes.filter((node) => node.kind !== 'merge').map((node) => ({
+    id: node.id,
+    kind: node.kind,
+    parentId: node.parentId,
+    title: node.title,
+    goal: node.goal,
+    deliverable: node.deliverable,
+    effort: node.effort || 'medium',
+    priority: node.priority ?? '',
+    phaseId: node.phaseId ?? '',
+    readOnly: node.readOnly,
+    dependsOn: node.dependsOn.join(', '),
+    covers: node.covers.join(', '),
+    steps: node.steps.join('\n'),
+    acceptance: node.acceptance.map((item) => ({
+      id: item.id,
+      text: item.text,
+      ...(item.check ? { check: { ...item.check } } : {}),
+    })),
+  })))
+  const [advanced, setAdvanced] = React.useState<string>('')
+
+  const [saving, setSaving] = React.useState<boolean>(false)
+  const [error, setError] = React.useState<string>('')
+  const editable = ['draft', 'awaiting-confirm', 'awaiting-approval', 'paused', 'gate-pending'].includes(props.detail.state)
+  const tabs = [
+    { id: 'edit', label: props.t('editPlan') },
+    { id: 'templates', label: props.t('templatesTab') },
+    { id: 'changes', label: props.t('changesTab') },
+    { id: 'feedback', label: props.t('feedbackTab') },
+  ]
+  const inputStyle = { width: '100%', boxSizing: 'border-box' as const, padding: '6px 8px', marginBottom: '4px' }
+  const fieldStyle = { marginBottom: '12px' }
+  const rowStyle = { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '4px' }
+  const splitList = (text: string): string[] => text.split(',').map((item) => item.trim()).filter(Boolean)
+  const updateNodeAt = (index: number, patch: Record<string, unknown>): void => {
+    setNodes(nodes.map((node, idx) => idx === index ? { ...node, ...patch } : node))
+  }
+  const updateAcceptanceAt = (nodeIndex: number, itemIndex: number, update: (item: any) => any): void => {
+    updateNodeAt(nodeIndex, {
+      acceptance: nodes[nodeIndex].acceptance.map((item: any, idx: number) => idx === itemIndex ? update(item) : item),
+    })
+  }
+  const updateCheckAt = (nodeIndex: number, itemIndex: number, patch: Record<string, unknown>): void => {
+    updateAcceptanceAt(nodeIndex, itemIndex, (item: any) => ({
+      ...item,
+      check: { ...(item.check && typeof item.check === 'object' ? item.check : {}), ...patch },
+    }))
+  }
+  const setCheckKind = (nodeIndex: number, itemIndex: number, kind: string): void => {
+    updateAcceptanceAt(nodeIndex, itemIndex, (item: any) => {
+      if (kind === 'none') {
+        const next = { ...item }
+        delete next.check
+        return next
+      }
+      const base = item.check && typeof item.check === 'object' ? item.check : {}
+      const path = typeof base.path === 'string' && base.path ? base.path : (nodes[nodeIndex].deliverable || 'out/result.md')
+      if (kind === 'file') return { ...item, check: { kind, path, minBytes: typeof base.minBytes === 'number' ? base.minBytes : 10 } }
+      if (kind === 'contains' || kind === 'absent') return { ...item, check: { kind, path, text: typeof base.text === 'string' ? base.text : '' } }
+      if (kind === 'json_keys') return { ...item, check: { kind, path, keys: Array.isArray(base.keys) ? base.keys : [] } }
+      return { ...item, check: { kind, path, min: typeof base.min === 'number' ? base.min : 0, max: typeof base.max === 'number' ? base.max : 100000 } }
+    })
+  }
+  const freshNode = (): any => ({
+    id: '',
+    kind: 'package',
+    parentId: null,
+    title: '',
+    goal: '',
+    deliverable: '',
+    effort: 'medium',
+    priority: 'medium',
+    phaseId: phases[0]?.id ?? '',
+    readOnly: false,
+    dependsOn: '',
+    covers: '',
+    steps: '',
+    acceptance: [],
+  })
+
+  const handleSave = async (): Promise<void> => {
+    setError('')
+    setSaving(true)
+    try {
+      const ops: unknown[] = []
+      if ((props.detail.name ?? '') !== name) ops.push({ op: 'update', target: 'plan', value: { name } })
+      const budgetNumber = Number(budget)
+      if (Number.isFinite(budgetNumber) && budgetNumber !== (props.detail.budget.maxTokens ?? 0)) {
+        ops.push({ op: 'update', target: 'budget', value: { maxTokens: budgetNumber } })
+      }
+      const origRequirements = new Map(props.detail.requirements.map((item) => [item.id, item.text]))
+      const keptRequirementIds = new Set(requirements.filter((item) => item.id).map((item) => item.id))
+      for (const id of origRequirements.keys()) {
+        if (!keptRequirementIds.has(id)) ops.push({ op: 'remove', target: 'requirement', id })
+      }
+      requirements.forEach((item) => {
+        if (!item.id) {
+          if (item.text.trim()) ops.push({ op: 'add', target: 'requirement', value: { text: item.text.trim() } })
+        } else if ((origRequirements.get(item.id) ?? '') !== item.text.trim()) {
+          ops.push({ op: 'update', target: 'requirement', id: item.id, value: { text: item.text.trim() } })
+        }
+      })
+      phases.forEach((phase) => {
+        const orig = props.detail.phases.find((item) => item.id === phase.id)
+        if (!orig) return
+        if (orig.name !== phase.name || orig.exitGate !== phase.exitGate || JSON.stringify(orig.checklist) !== JSON.stringify(phase.checklist)) {
+          ops.push({ op: 'update', target: 'phase', id: phase.id, value: { name: phase.name, exitGate: phase.exitGate, checklist: phase.checklist } })
+        }
+      })
+      risks.forEach((risk) => {
+        const orig = props.detail.risks.find((item) => item.id === risk.id)
+        if (!risk.id) {
+          if (risk.text.trim()) ops.push({ op: 'add', target: 'risk', value: { text: risk.text.trim(), severity: risk.severity } })
+        } else if (!risk.text.trim()) {
+          ops.push({ op: 'remove', target: 'risk', id: risk.id })
+        } else if (orig && (orig.text !== risk.text || orig.severity !== risk.severity)) {
+          ops.push({ op: 'update', target: 'risk', id: risk.id, value: { text: risk.text, severity: risk.severity } })
+        }
+      })
+      const originalNodes = new Map(props.detail.nodes.filter((node) => node.kind !== 'merge').map((node) => [node.id, node]))
+      const currentNodeIds = new Set(nodes.filter((node) => node.id).map((node) => node.id))
+      for (const [id, origNode] of originalNodes) {
+        if (!currentNodeIds.has(id)) {
+          ops.push({ op: 'remove', target: origNode.kind === 'lane' ? 'lane' : 'package', id })
+        }
+      }
+      nodes.forEach((node) => {
+        const acceptance = node.acceptance.map((item: any) => ({
+          id: item.id || '',
+          text: item.text,
+          ...(item.check && typeof item.check === 'object' ? { check: item.check } : {}),
+        }))
+        if (!node.id) {
+          const value: Record<string, unknown> = {
+            title: node.title,
+            goal: node.goal,
+            deliverable: node.deliverable,
+            effort: node.effort,
+            phaseId: node.phaseId,
+            readOnly: node.readOnly,
+            dependsOn: splitList(node.dependsOn),
+            covers: splitList(node.covers),
+            steps: node.steps.split('\n').map((step: string) => step.trim()).filter(Boolean),
+            acceptance,
+          }
+          if (node.priority) value.priority = node.priority
+          ops.push({ op: 'add', target: 'package', value })
+          return
+        }
+        const orig = originalNodes.get(node.id)
+        if (!orig) return
+        const value: Record<string, unknown> = {}
+        if (node.title !== orig.title) value.title = node.title
+        if (node.goal !== orig.goal) value.goal = node.goal
+        if (node.deliverable !== orig.deliverable) value.deliverable = node.deliverable
+        if (node.effort !== orig.effort) value.effort = node.effort
+        if ((node.priority || '') !== (orig.priority ?? '')) {
+          if (node.priority) value.priority = node.priority
+        }
+        if ((node.phaseId || '') !== (orig.phaseId ?? '') && node.phaseId) value.phaseId = node.phaseId
+        if (node.readOnly !== orig.readOnly) value.readOnly = node.readOnly
+        if (node.dependsOn !== orig.dependsOn.join(', ')) value.dependsOn = splitList(node.dependsOn)
+        if (node.covers !== orig.covers.join(', ')) value.covers = splitList(node.covers)
+        const origSteps = orig.steps.join('\n')
+        if (node.steps !== origSteps) value.steps = node.steps.split('\n').map((step: string) => step.trim()).filter(Boolean)
+        const origAcceptance = orig.acceptance.map((item) => ({ id: item.id, text: item.text, ...(item.check ? { check: item.check } : {}) }))
+        if (JSON.stringify(origAcceptance) !== JSON.stringify(acceptance.map((item: any) => ({ id: item.id, text: item.text, ...(item.check ? { check: item.check } : {}) })))) {
+          value.acceptance = acceptance
+        }
+        if (Object.keys(value).length > 0) {
+          ops.push({ op: 'update', target: orig.kind === 'lane' ? 'lane' : 'package', id: node.id, value })
+        }
+      })
+      if (advanced.trim()) {
+        const parsed = JSON.parse(advanced) as unknown
+        if (!Array.isArray(parsed)) throw new Error('advanced ops must be a JSON array')
+        ops.push(...parsed)
+      }
+      if (ops.length === 0) {
+        props.onClose()
+        return
+      }
+      const saveError = await props.onSaveOps(ops)
+      if (saveError) {
+        setError(saveError)
+        return
+      }
+      props.onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const createFromTemplate = async (templateId: string): Promise<void> => {
+    const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('新计划要做什么？', '') : ''
+    if (!answer || !answer.trim()) return
+    setSaving(true)
+    try {
+      await props.onCreateFromTemplate(answer.trim(), templateId)
+      props.onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveAsTemplate = async (): Promise<void> => {
+    const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('模板名称', '') : ''
+    if (!answer || !answer.trim()) return
+    setSaving(true)
+    try {
+      await props.onSaveTemplate(answer.trim())
+      props.onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const editTab = h(
+    'div',
+    { style: fieldStyle },
+    !editable ? h('div', { className: 'wp-callout tone-warn' }, props.t('editableLocked')) : null,
+    h('label', { style: fieldStyle },
+      h('div', null, props.t('planName')),
+      h('input', { type: 'text', value: name, style: inputStyle, onChange: (event: any) => setName(event.target.value) }),
+    ),
+    h('label', { style: fieldStyle },
+      h('div', null, props.t('budgetLimit') + ' (tokens)'),
+      h('input', { type: 'number', value: budget, style: inputStyle, onChange: (event: any) => setBudget(event.target.value) }),
+    ),
+    h('div', { style: fieldStyle },
+      h('div', null, props.t('requirementsLabel')),
+      requirements.map((item, index) =>
+        h('div', { key: index, style: rowStyle },
+          h('input', {
+            type: 'text', value: item.text, style: { ...inputStyle, marginBottom: '0' },
+            onChange: (event: any) => setRequirements(requirements.map((entry, idx) => idx === index ? { ...entry, text: event.target.value } : entry)),
+          }),
+          h(Button, { variant: 'ghost', onClick: () => setRequirements(requirements.filter((_, idx) => idx !== index)), ariaLabel: 'remove' }, '×'),
+        ),
+      ),
+      h(Button, { variant: 'outline', onClick: () => setRequirements([...requirements, { id: '', text: '' }]) }, props.t('addRequirement')),
+    ),
+    h('div', { style: fieldStyle },
+      h('div', null, 'Tasks'),
+      nodes.map((node, nodeIndex) =>
+        h('div', { key: node.id || ('new-' + nodeIndex), style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '8px', marginBottom: '8px' } },
+          h('div', { style: rowStyle },
+            h('strong', null, node.kind + (node.id ? ' ' + node.id : ' (new)')),
+            h(Button, {
+              variant: 'ghost',
+              ariaLabel: 'remove task',
+              onClick: () => setNodes(nodes.filter((item, idx) => idx !== nodeIndex && !(node.id && item.parentId === node.id))),
+            }, '×'),
+          ),
+          h('input', { type: 'text', value: node.title, placeholder: 'title', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { title: event.target.value }) }),
+          h('textarea', { rows: 2, value: node.goal, placeholder: 'goal / prompt', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { goal: event.target.value }) }),
+          h('input', { type: 'text', value: node.deliverable, placeholder: 'deliverable path', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { deliverable: event.target.value }) }),
+          h('div', { style: rowStyle },
+            h('select', { value: node.effort, onChange: (event: any) => updateNodeAt(nodeIndex, { effort: event.target.value }) }, ['low', 'medium', 'high', 'xhigh', 'max'].map((level) => h('option', { key: level, value: level }, 'effort: ' + level))),
+            h('select', { value: node.phaseId, onChange: (event: any) => updateNodeAt(nodeIndex, { phaseId: event.target.value }) }, phases.map((phase) => h('option', { key: phase.id, value: phase.id }, phase.name))),
+            h('select', { value: node.priority, onChange: (event: any) => updateNodeAt(nodeIndex, { priority: event.target.value }) }, [['', 'priority: -'], ['low', 'low'], ['medium', 'medium'], ['high', 'high']].map((pair) => h('option', { key: pair[0], value: pair[0] }, pair[1]))),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: '4px' } }, h('input', { type: 'checkbox', checked: node.readOnly, onChange: (event: any) => updateNodeAt(nodeIndex, { readOnly: event.target.checked }) }), 'readOnly'),
+          ),
+          h('input', { type: 'text', value: node.dependsOn, placeholder: 'dependsOn ids (comma separated)', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { dependsOn: event.target.value }) }),
+          h('input', { type: 'text', value: node.covers, placeholder: 'covers requirement ids (comma separated)', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { covers: event.target.value }) }),
+          h('details', null,
+            h('summary', null, 'Steps & acceptance'),
+            h('textarea', { rows: 3, value: node.steps, placeholder: 'steps (one per line)', style: inputStyle, onChange: (event: any) => updateNodeAt(nodeIndex, { steps: event.target.value }) }),
+            node.acceptance.map((item: any, itemIndex: number) => {
+              const check = item.check && typeof item.check === 'object' ? item.check : null
+              const kind = check && typeof check.kind === 'string' ? check.kind : 'none'
+              return h('div', { key: itemIndex, style: { borderTop: '1px dashed rgba(0,0,0,.12)', paddingTop: '6px', marginTop: '6px' } },
+                h('div', { style: rowStyle },
+                  h('input', { type: 'text', value: item.text, placeholder: 'acceptance text', style: { ...inputStyle, marginBottom: '0', flex: 1 }, onChange: (event: any) => updateAcceptanceAt(nodeIndex, itemIndex, (current: any) => ({ ...current, text: event.target.value })) }),
+                  h(Button, { variant: 'ghost', ariaLabel: 'remove acceptance', onClick: () => updateNodeAt(nodeIndex, { acceptance: node.acceptance.filter((_: any, idx: number) => idx !== itemIndex) }) }, '×'),
+                ),
+                h('div', { style: rowStyle },
+                  h('select', { value: kind, onChange: (event: any) => setCheckKind(nodeIndex, itemIndex, event.target.value) }, ['none', 'file', 'contains', 'absent', 'chars', 'words', 'lines', 'json_keys'].map((option) => h('option', { key: option, value: option }, option))),
+                  kind === 'none' ? null : h('input', { type: 'text', value: typeof check?.path === 'string' ? check.path : '', placeholder: 'path', style: { ...inputStyle, marginBottom: '0', flex: 1 }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { path: event.target.value }) }),
+                ),
+                kind === 'none' ? null : h('div', { style: rowStyle },
+                  kind === 'file' ? h('input', { type: 'number', value: String(typeof check?.minBytes === 'number' ? check.minBytes : 10), placeholder: 'minBytes', style: { ...inputStyle, marginBottom: '0' }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { minBytes: Number(event.target.value) }) }) : null,
+                  kind === 'contains' || kind === 'absent' ? h('input', { type: 'text', value: typeof check?.text === 'string' ? check.text : '', placeholder: 'text', style: { ...inputStyle, marginBottom: '0' }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { text: event.target.value }) }) : null,
+                  kind === 'chars' || kind === 'words' || kind === 'lines' ? h('input', { type: 'number', value: String(typeof check?.min === 'number' ? check.min : 0), placeholder: 'min', style: { ...inputStyle, marginBottom: '0' }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { min: Number(event.target.value) }) }) : null,
+                  kind === 'chars' || kind === 'words' || kind === 'lines' ? h('input', { type: 'number', value: String(typeof check?.max === 'number' ? check.max : 100000), placeholder: 'max', style: { ...inputStyle, marginBottom: '0' }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { max: Number(event.target.value) }) }) : null,
+                  kind === 'json_keys' ? h('input', { type: 'text', value: Array.isArray(check?.keys) ? check.keys.join(', ') : '', placeholder: 'keys (comma separated)', style: { ...inputStyle, marginBottom: '0' }, onChange: (event: any) => updateCheckAt(nodeIndex, itemIndex, { keys: splitList(event.target.value) }) }) : null,
+                ),
+              )
+            }),
+            h(Button, { variant: 'outline', onClick: () => updateNodeAt(nodeIndex, { acceptance: [...node.acceptance, { id: '', text: '', check: { kind: 'file', path: node.deliverable || 'out/result.md', minBytes: 10 } }] }) }, 'Add acceptance'),
+          ),
+        ),
+      ),
+      h(Button, { variant: 'outline', onClick: () => setNodes([...nodes, freshNode()]) }, 'Add task'),
+    ),
+    h('div', { style: fieldStyle },
+      h('div', null, props.t('phasesLabel')),
+      phases.map((phase, index) =>
+        h('div', { key: phase.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '8px', marginBottom: '8px' } },
+          h('div', { style: rowStyle },
+            h('input', {
+              type: 'text', value: phase.name, style: { ...inputStyle, marginBottom: '0', flex: 1 },
+              onChange: (event: any) => setPhases(phases.map((entry, idx) => idx === index ? { ...entry, name: event.target.value } : entry)),
+            }),
+            h('select', {
+              value: phase.exitGate,
+              onChange: (event: any) => setPhases(phases.map((entry, idx) => idx === index ? { ...entry, exitGate: event.target.value } : entry)),
+            }, ['auto', 'notify', 'approve'].map((policy) => h('option', { key: policy, value: policy }, policy))),
+          ),
+          phase.checklist.length === 0
+            ? null
+            : phase.checklist.map((item, itemIndex) =>
+                h('label', { key: item.id, style: { display: 'flex', alignItems: 'center', gap: '6px', margin: '4px 0' } },
+                  h('input', {
+                    type: 'checkbox', checked: item.checked,
+                    onChange: (event: any) => setPhases(phases.map((entry, idx) => idx === index ? { ...entry, checklist: entry.checklist.map((check, ci) => ci === itemIndex ? { ...check, checked: event.target.checked } : check) } : entry)),
+                  }),
+                  h('span', null, item.text + (item.required ? ' (' + props.t('requiredMark') + ')' : '')),
+                ),
+              ),
+        ),
+      ),
+    ),
+    h('div', { style: fieldStyle },
+      h('div', null, props.t('risksLabel')),
+      risks.map((risk, index) =>
+        h('div', { key: index, style: rowStyle },
+          h('input', {
+            type: 'text', value: risk.text, style: { ...inputStyle, marginBottom: '0', flex: 1 },
+            onChange: (event: any) => setRisks(risks.map((entry, idx) => idx === index ? { ...entry, text: event.target.value } : entry)),
+          }),
+          h('select', {
+            value: risk.severity,
+            onChange: (event: any) => setRisks(risks.map((entry, idx) => idx === index ? { ...entry, severity: event.target.value } : entry)),
+          }, ['low', 'medium', 'high'].map((severity) => h('option', { key: severity, value: severity }, severity))),
+          h(Button, { variant: 'ghost', onClick: () => setRisks(risks.filter((_, idx) => idx !== index)), ariaLabel: 'remove' }, '×'),
+        ),
+      ),
+      h(Button, { variant: 'outline', onClick: () => setRisks([...risks, { id: '', text: '', severity: 'medium' }]) }, props.t('addRisk')),
+    ),
+    h('label', { style: fieldStyle },
+      h('div', null, props.t('advancedLabel')),
+      h('textarea', {
+        rows: 4, value: advanced, style: { ...inputStyle, fontFamily: 'monospace' },
+        placeholder: '[{"op":"update","target":"package","id":"P1","value":{"goal":"..."}}]',
+        onChange: (event: any) => setAdvanced(event.target.value),
+      }),
+    ),
+    error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null,
+    h('div', { className: 'wp-modal-actions' },
+      h(Button, { variant: 'outline', onClick: props.onClose }, props.t('close')),
+      h(Button, { variant: 'primary', busy: saving || props.busy, disabled: saving || props.busy || !editable, onClick: () => { void handleSave() } }, props.t('save')),
+    ),
+  )
+
+  const templatesTab = h(
+    'div',
+    { style: fieldStyle },
+    props.templates.length === 0
+      ? h('div', null, 'No templates')
+      : props.templates.map((template) =>
+          h('div', { key: template.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '10px', marginBottom: '8px' } },
+            h('strong', null, template.name + ' (' + template.id + ')'),
+            h('div', { style: { opacity: 0.75 } }, template.description),
+            h('div', { style: { opacity: 0.65, marginBottom: '6px' } }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'),
+            h(Button, { variant: 'outline', disabled: saving, onClick: () => { void createFromTemplate(template.id) } }, props.t('createFromTemplate')),
+          ),
+        ),
+    h('div', { style: fieldStyle },
+      h(Button, { variant: 'primary', disabled: saving, onClick: () => { void saveAsTemplate() } }, props.t('saveAsTemplate')),
+    ),
+  )
+
+  const changesTab = h(
+    'div',
+    { style: fieldStyle },
+    props.detail.changeLog.length === 0
+      ? h('div', null, 'No changes yet')
+      : props.detail.changeLog.slice().reverse().map((entry, index) =>
+          h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } },
+            h('div', null, 'r' + entry.revision + ' · ' + entry.actor + ' · ' + entry.summary),
+            Array.isArray(entry.changes) && entry.changes.length > 0
+              ? h('details', null, h('summary', null, entry.changes.length + ' changes'), h('pre', { style: { whiteSpace: 'pre-wrap', fontSize: '11px' } }, JSON.stringify(entry.changes, null, 2)))
+              : null,
+          ),
+        ),
+  )
+
+  const feedbackTab = h(
+    'div',
+    { style: fieldStyle },
+    props.detail.parentPlanId ? h('div', null, 'Parent plan: ' + props.detail.parentPlanId) : null,
+    props.detail.feedback.length === 0
+      ? h('div', null, 'No iteration feedback yet')
+      : props.detail.feedback.map((item, index) =>
+          h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } },
+            h('div', null, formatClock(item.at) + (item.source ? ' · ' + item.source : '')),
+            h('div', null, item.text),
+          ),
+        ),
+  )
+
+  return h(
+    'div',
+    { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose },
+    h(
+      'div',
+      { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event: any) => event.stopPropagation(), style: { maxWidth: '860px', width: '92vw', maxHeight: '86vh', overflow: 'auto' } },
+      h('h2', { className: 'wp-modal-title' }, props.t('editPlan') + ' · ' + props.detail.planId),
+      h('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' } },
+        tabs.map((item) => h(Button, { key: item.id, variant: tab === item.id ? 'primary' : 'outline', onClick: () => { setTab(item.id); setError('') } }, item.label)),
+      ),
+      tab === 'edit'
+        ? editTab
+        : tab === 'templates'
+          ? templatesTab
+          : tab === 'changes'
+            ? changesTab
+            : feedbackTab,
+    ),
+  )
+}
+
 /* ═══════════════════════ 二十一、主容器 ═══════════════════════ */
 
 function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
@@ -2361,6 +3058,9 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
 
   const [rows, setRows] = React.useState<PlanRow[]>([])
   const [suggestions, setSuggestions] = React.useState<SuggestionRow[]>([])
+  const [templates, setTemplates] = React.useState<TemplateRow[]>([])
+  const [editOpen, setEditOpen] = React.useState(false)
+  const [editTab, setEditTab] = React.useState('edit')
   const [selected, setSelected] = React.useState<string | null>(null)
   const [detail, setDetail] = React.useState<PlanDetailView | null>(null)
   const [listError, setListError] = React.useState<string | null>(null)
@@ -2410,6 +3110,17 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
           })).filter((item) => item.sessionId && item.task)
         : []
       setSuggestions(suggestionRows)
+      const templateRows = isRecord(raw) && Array.isArray(raw.templates)
+        ? raw.templates.filter(isRecord).map((item) => ({
+            id: textOf(item.id),
+            name: textOf(item.name),
+            description: textOf(item.description),
+            builtin: boolOf(item.builtin),
+            phaseCount: Array.isArray(item.phases) ? item.phases.length : 0,
+            packageCount: Array.isArray(item.packages) ? item.packages.length : 0,
+          })).filter((item) => item.id)
+        : []
+      setTemplates(templateRows)
       setRows(next)
       setListError(null)
       setLastFetched(Date.now())
@@ -2497,13 +3208,25 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
         if (answer === null) return
         reason = answer
       }
-      const url = action === 'reject' && reason ? baseUrl + '&feedback=' + encodeURIComponent(reason) : baseUrl
+      if (action === 'iterate') {
+        const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('迭代反馈（必填）', '') : ''
+        if (!answer || !answer.trim()) return
+        reason = answer.trim()
+      }
+      const url = (action === 'reject' || action === 'iterate') && reason ? baseUrl + '&feedback=' + encodeURIComponent(reason) : baseUrl
       const result = await requestJson(url, { method: 'POST' })
       const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : ''
       const neutral = note.includes('无需') || note.includes('不能') || note.includes('不需要')
       showToast(neutral ? 'info' : 'ok', note || props.t('actionOk'))
-      await loadDetail(detail.planId)
+      const newPlanId = isRecord(result) && typeof result.newPlanId === 'string' ? result.newPlanId : ''
       await loadList()
+      if (newPlanId) {
+        setSelected(newPlanId)
+        setMobileView('detail')
+        await loadDetail(newPlanId)
+      } else {
+        await loadDetail(detail.planId)
+      }
     } catch (caught) {
       const message = caught instanceof Error && caught.message && !/^HTTP \d+/.test(caught.message) ? caught.message : props.t('actionFail')
       showToast('err', message)
@@ -2543,13 +3266,14 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
     await perform('budget', value, autoResume)
   }
 
-  const createPlan = async (task: string): Promise<void> => {
+  const createPlan = async (task: string, templateId?: string): Promise<void> => {
     const text = task.trim()
     if (!text) return
     const sessionId = rows.find((row) => row.sessionId && row.sessionOnline !== false)?.sessionId ?? ''
     setBusy(true)
     try {
-      const base = CONTROL_ENDPOINT + '?action=create&task=' + encodeURIComponent(text)
+      let base = CONTROL_ENDPOINT + '?action=create&task=' + encodeURIComponent(text)
+      if (templateId) base = base + '&template=' + encodeURIComponent(templateId)
       const url = sessionId ? base + '&sessionId=' + encodeURIComponent(sessionId) : base
       const result = await requestJson(url, { method: 'POST' })
       const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : ''
@@ -2561,6 +3285,46 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
         setMobileView('detail')
         await loadDetail(planId)
       }
+    } catch (caught) {
+      showToast('err', caught instanceof Error && caught.message ? caught.message : props.t('actionFail'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const patchPlan = async (ops: unknown[]): Promise<string | null> => {
+    if (!detail) return 'no plan'
+    setBusy(true)
+    try {
+      const payload = encodeURIComponent(JSON.stringify({ baseRevision: detail.revision, ops }))
+      const url = '/dsh-workplan/v11/plan?planId=' + encodeURIComponent(detail.planId) + '&payload=' + payload
+      await requestJson(url, { method: 'PATCH' })
+      await loadDetail(detail.planId)
+      await loadList()
+      return null
+    } catch (caught) {
+      return caught instanceof Error && caught.message ? caught.message : props.t('actionFail')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleChecklist = (phaseId: string, checklist: ChecklistItemView[]): void => {
+    void patchPlan([{ op: 'update', target: 'phase', id: phaseId, value: { checklist } }]).then((saveError) => {
+      if (saveError) showToast('err', saveError)
+      else showToast('ok', props.t('actionOk'))
+    })
+  }
+
+  const savePlanTemplate = async (name: string): Promise<void> => {
+    if (!detail) return
+    setBusy(true)
+    try {
+      const url = CONTROL_ENDPOINT + '?action=save_template&planId=' + encodeURIComponent(detail.planId) + '&name=' + encodeURIComponent(name)
+      const result = await requestJson(url, { method: 'POST' })
+      const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : ''
+      showToast('ok', note || props.t('actionOk'))
+      await loadList()
     } catch (caught) {
       showToast('err', caught instanceof Error && caught.message ? caught.message : props.t('actionFail'))
     } finally {
@@ -2605,6 +3369,34 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
           { variant: 'ghost', className: 'wp-help-btn', onClick: () => setHelpOpen(true), ariaLabel: props.t('help') },
           h('span', { className: 'wp-help-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'help', size: 18 })),
           h('span', { className: 'wp-btn-label' }, props.t('help')),
+        ),
+        h(
+          Button,
+          {
+            variant: 'outline',
+            icon: 'sliders',
+            className: 'wp-edit-btn',
+            disabled: busy || !detail,
+            onClick: () => {
+              setEditTab('edit')
+              setEditOpen(true)
+            },
+          },
+          h('span', { className: 'wp-btn-label' }, props.t('editPlan')),
+        ),
+        h(
+          Button,
+          {
+            variant: 'ghost',
+            icon: 'list',
+            className: 'wp-templates-btn',
+            disabled: busy || !detail,
+            onClick: () => {
+              setEditTab('templates')
+              setEditOpen(true)
+            },
+          },
+          h('span', { className: 'wp-btn-label' }, props.t('templatesTab')),
         ),
         h(
           Button,
@@ -2719,6 +3511,7 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
                           onBudget: () => setBudgetOpen(true),
                           onShowTech: () => setTechOpen(true),
                           onRefresh: () => { void loadList(); if (selected) void loadDetail(selected) },
+                          onToggleChecklist: toggleChecklist,
                           busy,
                         }),
                         techOpen ? h(TechDetails, { detail: visibleDetail, t: props.t, open: true }) : null,
@@ -2782,6 +3575,19 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
           onSave: (value: number) => { void saveBudget(value, false) },
           onSaveAndResume: (value: number) => { void saveBudget(value, true) },
           onClose: () => setBudgetOpen(false),
+        })
+      : null,
+    editOpen && detail
+      ? h(EditPlanDialog, {
+          t: props.t,
+          detail,
+          templates,
+          initialTab: editTab,
+          busy,
+          onClose: () => setEditOpen(false),
+          onSaveOps: (ops: unknown[]) => patchPlan(ops),
+          onCreateFromTemplate: (task: string, templateId: string) => createPlan(task, templateId),
+          onSaveTemplate: (name: string) => savePlanTemplate(name),
         })
       : null,
     h(Toast, { toast }),
