@@ -1,0 +1,1050 @@
+diff --git a/.github/workflows/verify.yml b/.github/workflows/verify.yml
+index e407808..5381e60 100644
+--- a/.github/workflows/verify.yml
++++ b/.github/workflows/verify.yml
+@@ -11,6 +11,12 @@ permissions:
+ jobs:
+   verify:
+     runs-on: ubuntu-latest
++ # [2.2.9][P-4] node 22 (fault display version) + node 26 (local development version) double matrix:
++ # Eliminate T1 report RC-3 "The verification environment is inconsistent with the fault environment" - local full green is no longer possible to be false green.
++    strategy:
++      fail-fast: false
++      matrix:
++        node-version: [22, 26]
+     steps:
+       - name: Check out
+         uses: actions/checkout@v4
+@@ -18,7 +24,7 @@ jobs:
+       - name: Set up Node.js
+         uses: actions/setup-node@v4
+         with:
+-          node-version: 22
++          node-version: ${{ matrix.node-version }}
+           cache: npm
+ 
+       - name: Install
+diff --git a/RELEASING.md b/RELEASING.md
+index 9de5aa2..ef64fe3 100644
+--- a/RELEASING.md
++++ b/RELEASING.md
+@@ -196,3 +196,20 @@ cat lib/host.js lib/runtime.js lib/plan.js lib/watchdog.js \
+ - npm: `npm unpublish dsh-workplan@<version>` (within 24 hours) or release a `-fix` patch version, without overwriting the old version number.
+ - GitHub: `gh release delete v<version>`, tag remains traceable.
+ - index source: Change back to the last available `tarball` and submit a PR.
++
++## 7. Timer handle classification (handle-policy) - must read before publishing
++
++> Background: `docs/rootcause-red-x-recurrence-20261110-T1.md` (root cause report for CI cancelled red cross 4 recurrences).
++> Executable contract: `tests/handle-policy.test.ts` (red if unclassified); global test anchor: `tests/setup-event-loop-anchor.ts`
++> Via `scripts/run-tests.mjs` to `--import` injection for each test child process, `cancelled === 0` is hard asserted by the runner.
++
++- **Conclusion timer** (If it is not triggered, subtask/round cannot reach the final state: attempt upper limit, total round budget totalTimer,
++ no-ack deadlineTimer/deadline, auto-resume, watchdog, dispose timeout) ** disable `unref()`**.
++ Under the naked event loop (node:test / headless / host drain moment) unref = allows the process to drain and exit before closing →
++ node 22 judgment canceledByParent → CI red cross. The life cycle must be terminated by the path `clearTimeout/clearInterval`
++ Management (will not hang host).
++- **Hygiene timer** (only throws one notification/polling without triggering: noticeTimer, poll, notice) **Must retain `unref()`**
++ ——plugin must not drag the closing DSH host. New health points must be explicitly added to the handle-policy whitelist and attached with classification reasons.
++- Add any `setTimeout/setInterval`: default is processed according to the closing category (ref + clear cleanup path); when selecting the hygiene category, you must go through the whitelist.
++- Run `npm run verify` locally before release (the test script has built-in global anchors and canceled===0 hard assertions); CI is
++ node 22 + 26 dual matrix, two versions are all green - a single version green does not mean repair (2.2.7 lesson: local node 26 is fake green).
+diff --git a/docs/rootcause-red-x-recurrence-20261110-T1.md b/docs/rootcause-red-x-recurrence-20261110-T1.md
+new file mode 100644
+index 0000000..0131522
+--- /dev/null
++++ b/docs/rootcause-red-x-recurrence-20261110-T1.md
+@@ -0,0 +1,110 @@
++# Root cause diagnostics report: Why CI "red cross/cancelled red letter" recurs many times (T1 · 2026-11-10)
++
++> repository: `/Users/open/Documents/Stocks/plugins/dsh-workplan`（HEAD `3aed805`, v2.2.8)
++> baseline anchor: `src/runtime.ts` sha256 `173944207a4fc35f...1f0a` (line 8492); all line numbers in this report shall be subject to this.
++> diagnostics person: T1 (senior SRE · Node.js event loop and CI diagnostics)
++
++## 0. Executive summary (one paragraph)
++
++ "Red letter/red cross" = `node --test` on CI (GitHub Actions, node 22) determines the waiting use case as `cancelledByParent` → exit 1 → commit status red cross; local node 26 is false green because the test runner has its own survival handle. **The root cause of its recurrence 4 times (every push from 1.5.0, 2.1.2 version drifting to another type, 2.2.6, 2.2.7) is not a certain line of code, but the superposition of three structural incentives**: ① The production code makes the "deadline timer that must be triggered to end" and the "hygienic timer" the same `unref()`, the process will die when it is drained under the naked event loop; ② The first repair (`9f0de34`) chose to add anchors on the **test side** to cure the symptoms. The production of mode was not started, the anchor coverage was done manually, and the new file was leaked; ③The difference in runner handle behavior between local node 26 and CI node 22 made the problem only manifest in CI, and the manifestation lags behind the introduction. 2.2.8 only repaired 1 (attempt upper limit timer), **currently there are still 9 similar unrefs in src/, and 9 test files touching these paths All have no anchors** - the recurrence of similar races still exists.
++
++## 1. The exact meaning of "The Scarlet Letter"
++
++- CI log red text: `# canceled 3` (node:test summary line) + exit code 1 → GitHub commit status red cross.
++- Mechanism (`9f0de34` submission information original text, verbatim):
++  > "Node 22 then cancels a pending test as soon as the loop drains with no ref'd handle left, which is why verify has been red on every push since 1.5.0 while the suite passed on Node 26."
++- The same mechanism was reconfirmed in the 2.2.8 repair comment (`src/runtime.ts:2727-2731`): the unref event loop process (node:test / CI node22) drained and exited while waiting for the race condition, and the use case was `cancelledByParent` → exit 1 → red cross; the local node26 was false green because the runner had its own handle "race win".
++
++## 2. Historical recurrence timeline (git empirical, `git log --all --date=short`)
++
++| # | Time | Submission | Event | Repair method | Whether to treat the root cause |
++|---|---|---|---|---|---|
++ | 1 | 2026-10-28→29 | `98989d9`(1.4.3)→`9f0de34` | **Every push since 1.5.0 CI verify is all red** (node 22 canceled), local node 26 is all green | test side plus `eventLoopAnchor` (ref'd setInterval + after hook cleanup), covering only the few files affected at the time | ❌ Treat the symptoms: produce unref mode and leave it as is |
++| 2 | 2026-11-06 | `c2ec7b2` | Another type of red cross: 2.1.2 missed synchronization 6 version numbers → version-sync gate red | completed 6 version numbers | ✅ (this type); indicates that "red cross" has an independent second cause type |
++| 3 | 2026-11-09→10 | 2.2.6(`f1e3f7b`) | CI reproduction canceled red cross (3 cases `cancelledByParent`, `pass 663/fail 0/cancelled 3`) | `dc39eeb`(2.2.7) declares "cancelled" Source eliminated (699/699, canceled 0)"——**Local node 26 verification** | ❌ Local fake green cheated verification again |
++| 4 | 2026-11-10 | `dc39eeb`(2.2.7) The commit itself is still red in the remote CI | The attempt upper limit timer still has `unref` → remote node 22 reproduces the same draining | `70c89f2`(2.2.8) Delete The line unref + comment ban; the remote CI `completed success` | ⚠️ Single point cures the root cause; 9 similar places remain unchanged |
++
++** Recurrence count: 3 times for event loop drain class (#1, #3, #4), 1 time for version drift class (#2). **
++
++## 3. Why it happens multiple times: root cause + triggering condition matrix (A1)
++
++### Structural root causes (3 items)
++
++- **RC-1 handle policy binary conflict (main root cause)**: plugin runs in the DSH host, `unref()` is a deliberate hygienic design (host is not held down by the plugin timer when closed, `9f0de34` commit message: "unref'd on purpose so a shutting down host is not held open"). However, the **closing semantic timer** (attempt upper limit, round total budget, ack deadline, auto-resume delay, watchdog) must be actually triggered in order for subtask/round to reach the final state. In the bare event loop window where "only these timers are waiting in the process" (node: test, headless, host emptying moment), unref = allows the process to drain and exit before closing → canceled/silent death. **"Don't hold host" and "Guarantee Closure" are mutually exclusive on the same handle. The code is not classified and the former is always selected. **
++- **RC-2 fixes hierarchical misalignment**: The fix for #1 adds the anchor to the **test file** (one copy per file manually), not runtime or global setup. Anchor coverage = manual enumeration, any new/modified test files that touch the timer path are unprotected. Empirical evidence: Currently, 12/97 test files have anchors, and the intersection of the **9 test files (§4.2) touching the unref timer path and the 12 anchor files is empty** - the file that needs the most protection happens to be All streaking, and currently it is not triggered by luck because "test's own await promise happens to hold the handle".
++- **RC-3 verification environment is inconsistent with the fault environment**: the fault is only visible in node 22 (CI); development/verification is in node 26 (local, measured `node -v` = v26.9.0). The test runner of node 26 comes with a survival handle to "win" the emptying race → the local 699/699 all-green is regarded as repairing evidence (2.2.7 is such a misjudgment), and the remote end is exposed. **Local full green has zero detection capability for this type of defect. **
++
++### Trigger condition matrix
++
++| Condition | Value | Description |
++|---|---|---|
++| Process type | Naked event loop (node: test / headless / host emptying moment) | host resident time HTTP server, etc. ref'd handle masking problem |
++| Node version | 22 (trigger) vs 26 (masked) | node:test semantic difference of Cancel for loop drain |
++| Waiting window | The time when all surviving handles are unref | Example: After the attempt timer is cleared, only the window of the auto-resume delay timer remains |
++| Timer category | Confinement category (must be triggered) is fatally affected; health category (notice/poll) only drops notifications | See §4 category |
++
++## 4. Current code All risk point list (A2/A3)
++
++Scan commands: `grep -rn 'unref\|\.ref()' src/`, `grep -n 'setTimeout\|setInterval' src/*.ts` (full coverage of `src/runtime.ts` 18 places, `src/client.ts` 3 places, `src/watchdog.ts` 2 at the timer point, no omissions).
++
++### 4.1 production code: 9 surviving unrefs (2.2.8 still exists after fix)
++
++Classification caliber: **Conclusion type** = If it is not triggered, subtask/round cannot reach the final state (dangerous); **Hygiene type** = If it is not triggered, only one notification/polling will be lost (low risk).
++
++| # | Location | Timer | Category | Trigger Condition | Impact | Priority |
++|---|---|---|---|---|---|---|
++| R1 | `src/runtime.ts:3115`
++| R2 | `src/runtime.ts:2173`
++| R3 | `src/runtime.ts:5678`
++| R4 | `src/watchdog.ts:265`
++| R5 | `src/runtime.ts:6334`
++| R6 | `src/runtime.ts:1201`
++| R7 | `src/runtime.ts:2140`
++| R8 | `src/runtime.ts:6301/6311`
++| R9 | `src/runtime.ts:6282` associated with `6301` | (same as R8 poll) | health | same as above | same as R8 | P2 |
++
++**ref'd (safe) points for future reference**: `runtime.ts:729` (sleepAbortable), `889/891` (runPlanner progress/hard, planner closed dependency, now ref - correct), `2726` (attempt upper limit, 2.2.8 Fixed, with ban comment); `client.ts:1580/3077/3079` is the browser UI timer, which is not within the node event loop risk surface.
++
++### 4.2 test code: exposed surface (RC-2 demonstration)
++
++- Files with `eventLoopAnchor`: **12/97** (planner-*, time-*, workplan-auto-retry/budget-*/dispatch-modes/status-lock/stuck-recovery）。
++- Touch unref timer path (grep `ackOverdue|no-ack|autoResume|TOTAL_TIMEOUT|instructionOverdue|startWatchdog|dispose timeout|ASSIGN_ACK`) files: `auto-resume-policy`, `interrupt-announce`, `workplan-closure-ack-escalation`, `workplan-closure-n1-n5`, `wo rkplan-comm-format-e2e`, `workplan-followup-tool`, `workplan-monotonicity`, `workplan-retry-feedback`, `workplan-unparsable-retry` —— **9 All without anchor (intersection=∅)**.
++- Risk: These files are currently passed because test's own await promise/stub happens to hold the handle; any stub timing adjustment (such as switching to a real timer, lengthening the wait) will reproduce the #3/#4 type red cross. Trigger condition: node 22 + wait for all handles in the window to be unref. Recommendation: This risk is completely eliminated after setting up the anchor globally (see §6 P-2). Priority **P1**.
++
++### 4.3 CI environmental factors (false red/false green other sources)
++
++- `.github/workflows/verify.yml`: node-version **22** Fixed order version; `npm run verify` = check+test; and `git diff --exit-code -- lib client.js` build product freshness gate (leaky build is red - the second type of "non-event loop" red cross source, and #2 version drifts in the same category: gate red ≠ Logic error, please look at the specific job/step name of the red cross for triage).
++- Local v26.9.0 has no matrix intersection with CI 22 → RC-3 persists. It is recommended that CI add 26 matrices or local verification forces `node 22` to run once (§6 P-4).
++
++## 5. Complete impact of local vs CI environment differences (A1 support)
++
++| Dimensions | Local (node 26.9.0) | CI (node 22) | Impact |
++|---|---|---|---|
++| node:test loop-drain semantics | The runner has its own survival handle, and the emptying race wins | Draining is the cancel pending use case, exit 1 | Similar defect local 0 detection (#3 misjudged "cancelled 0" is this) |
++| Verify the validity of the conclusion | 699/699 All Green ≠ Repair | The only true criterion | 2.2.7's "source elimination" claim was falsified remotely |
++| Build gate | Manual build usually fresh | `git diff --exit-code` force | Missing commit lib/ i.e. red (history #2 class) |
++
++## 6. Anti-regression suggestions (submit to T2 for implementation, according to priority)
++
++- **P-1 (P0) bandh timer goes to unref category modification**: R1–R6 six bandh class timers Delete `unref()` (consistent with 2.2.8 attempt modification: ref holds + bandh path `finally clearTimeout`, will not hang host); R7–R9 hygiene category retains unref and adds a comment to declare the category. **acceptance: `grep -c 'unref' src/runtime.ts src/watchdog.ts` Only health whitelist points are left. **
++- **P-2 (P0) test global anchor replaces manual anchor**: Add a single `tests/setup-event-loop-anchor.ts` (or `node --test --import` global setup), with a ref'd interval + global after cleanup; Delete 12 manual anchors to prevent drift. Any new test files are automatically protected against RC-2.
++- **P-3 (P1) static guard test**: imitate `tests/version-sync.test.ts` gatemode, add `handle-policy.test.ts`: parse src/ All `setTimeout/setInterval` point, assert "unref is prohibited in the white list of the closing class, and unref must be outside the white list", put The §4.1 classification is solidified into an executable contract. Any timers added in the future will be red if they are not sorted.
++- **P-4 (P1) CI assertion is aligned with the environment**: the test script outputs an explicit assertion `cancelled === 0` (currently reflected indirectly by exit 1, but the summary line assertion can distinguish between "fail" and "cancelled"); CI adds node 26 matrix or RELEASING adds "node 22 local rerun before release" hard step, eliminating RC-3.
++- **P-5 (P2) documentation solidification**: Write the "Bharat vs Sanitation" handle classification into RELEASING/Contributing guide, and attach this report to the §3 matrix.
++
++## 7. evidenceindex (All can be run again)
++
++1. Timeline: `git log --all --format='%h %ad %s' --date=short -i --grep='unref' --grep='cancel' --grep='red cross' --grep='alive'` (§2 each line).
++2. Original mechanism: `git show 9f0de34` (commit information + eventLoopAnchor diff); `sed -n '2715,2745p' src/runtime.ts` (2.2.8 ban comment).
++3. Unref full scan: `grep -rn 'unref\|\.ref()' src/` → runtime.ts 1201/2140/2173/3115/5678/6301/6311/6334 + watchdog.ts:265 (9 places) + 2727 comment lines.
++4. Full timer points: `grep -n 'setTimeout\|setInterval' src/runtime.ts src/client.ts src/watchdog.ts` (runtime 18, client 3, watchdog 2).
++5. Anchor coverage: `grep -ln 'eventLoopAnchor' tests/*.ts` = 12; `ls tests/*.ts | wc -l` = 97; path touches `grep -ln 'ackOverdue|no-ack|autoResume|TOTAL_TIMEOUT|instructionOverdue|startWatchdog|dispose timeout|ASSIGN_ACK' tests/*.ts` = 9 (intersection empty).
++6. CI configuration: `.github/workflows/verify.yml` (node ​​22, verify, lib freshness gate); `package.json:71-72` (test/verify script); local `node -v` = v26.9.0.
++7. The second type of red cross: `git show c2ec7b2 --stat` (version drifts by 6 places); `tests/version-sync.test.ts` exists.
++8. baseline: `git rev-parse HEAD` = `3aed805...`; `shasum -a 256 src/runtime.ts` = `173944207a4f...`.
++
++## 8. Boundaries and unverified items (truthfully declared)
++
++- The original screenshot of this round is not read directly (subtask input indicates "to be confirmed"); the judgment of "red text = canceledByParent summary line/submit red cross" is based on main agent's verified 2.2.6/2.2.7 red cross record (`pass 663/fail 0/cancelled 3`) in the session context, and the user inquires about the context, and All git evidence is self-consistent. If the screenshot refers to other red words, §4.3 provides the triage entrance (see job/step name), and the main conclusion of the report will not be affected.
++- The details of the difference in node:test handles between nodes 22 and 26 are quoted from the two first-hand records of this repository (9f0de34 submission information, runtime.ts:2727 comments) and the actual measurement results of the remote CI. No separate check was made on the Node official changelog and version comparison (trade-off within the 20-minute full chain time limit).
++- R4 (watchdog) is actually handled by the host handle in the hostresident scenario, and its P0 rating is for the naked loop/headless scenario; whether host holds ref'd handles in all version has not been verified one by one.
+diff --git a/lib/plan.js b/lib/plan.js
+index b642b50..d575809 100644
+--- a/lib/plan.js
++++ b/lib/plan.js
+@@ -4878,6 +4878,7 @@ leadAgentId = '', leadAgentIdSource = 'none', }) {
+         EVIDENCE_MARKER_BEGIN,
+         '{"status":"done","blockedReason":"","phases":{"planning":{"problemAnalysis":["Problem 1 to be solved (including current situation/constraints/unknown/main contradictions)"],"constraints":["..."],"unknowns":["..."],"approach":["Step 1: What to do → What to produce → How to prove"]},"execution":{"steps":["Actual execution steps"],"deviations":[]},"verification":{"allPassed":true,"checks":[{"criterion":"A1","method":"How to verify","evi dence":"Command output/file/reference"}],"requirementCheck":"Check the results of the user's original requirements one by one","retrospective":{"problems":["Problems encountered this time (phenomenon + root cause)"],"detours":["Detours taken/rework/Invalid attempts; if it is true, write []"],"resolutions":["How it was resolved in the end"],"prevention":["How to prevent recurrence in the future: first..."]}}},"acceptance":[{"criterion":"A1 Copy the original text of acceptance criteria above here","result":"pass","evidence":"Use command output, file path or reference to prove"}],"artifacts":[{"kind":"file","ref": "Path relative to the working directory"}],"needs":[],"question":"","options":[],"timeSpentMinutes":0,"finalEstimateMinutes":0}',
+         EVIDENCE_MARKER_END,
++ '- [2.2.9] on-disk settlement backup (required): Before sending the result block, write the same copy of JSON to reports/wp-settlement-<your subtask ID>.json (relative to the working directory). When the closing message is lost due to exception (error/truncation/timeout), host will automatically adopt the backup settlement to avoid "completed work" being misjudged as "missing return" and being blocked and cascading to freeze downstream. ',
+         '- status can only be done / blocked / partial; partial will be treated as blocked. ',
+         '- acceptance must cover the above acceptance criteria one by one: criteria start with A1, A2... (the number cannot be omitted); result can only be pass / fail / unverified. If you cannot confirm, write unverified instead of pass. ',
+         '- artifacts Write the files (kind=file, ref uses relative paths), links (kind=url) or notes (kind=note) that you actually produced or modified. ',
+diff --git a/lib/runtime.js b/lib/runtime.js
+index 2ad19ba..04e658c 100644
+--- a/lib/runtime.js
++++ b/lib/runtime.js
+@@ -12,7 +12,7 @@
+  * in this file is allowed to escape as an unhandled rejection from a listener.
+  */
+ import { randomUUID } from 'node:crypto';
+-import { existsSync, realpathSync, statSync } from 'node:fs';
++import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+ import { createNoticeChannel, finaliseNoticeChannel, formatNoticeChannelLog, observeRelayedNotice, readLeadAgentId, resolveLeadAgentId, validateNoticeChannel, } from './notice-channel.js';
+ import { MAX_CONCURRENT, PlanError, aggregateInvariantViolations, appendUserMessage, applyStatus, attachPlanMeta, blockCancelledDependents, buildChildPrompt, buildCancelMessage, buildClarifyMessage, createPlannerProgressReporter, buildDegradedMessage, buildPlanMessage, buildPlannerPrompt, buildResultMessage, buildStopSteerText, createStatuses, DEFAULT_REASONING_EFFORT, deliveryReadiness, derivePlanSnapshot, 
+@@ -1098,7 +1098,8 @@ async function disposeActivation(activation, record, subtaskId, guard) {
+             activation.dispose(),
+             new Promise((_, reject) => {
+                 timer = setTimeout(() => reject(new Error('dispose timeout')), DISPOSE_TIMEOUT_MS);
+-                timer.unref?.();
++ // [2.2.9][handle-policy] closure class (T1 report R6): dispose timeout arm must actually trigger,
++ // unref When the naked event loop is used, the process is emptied first, the race never settles, and no error is reported. Below finally clearTimeout as usual.
+             }),
+         ]);
+     }
+@@ -1644,6 +1645,16 @@ export function shouldRetryAttempt(error, attempt, remainingMs, idleTimeoutMs) {
+     if (code === 'EVIDENCE_UNPARSABLE') {
+         return Number(remainingMs) > Number(idleTimeoutMs);
+     }
++    /*
++ * [2.2.9] The missing result block is the same as unparsable (user 2026-11-10 red letter recurrence family):
++ * The only carrier of settlement is the closing message block, any abnormal closing (error/truncation/timeout) will be lost;
++ * The old implementation is blocked once missing and freezes downstream in cascade (the red text on the kanban board is "pending decision/need to be processed"
++ * One of the recurring structural root causes). Feedback and reporting (do not redo completed work) also require remaining
++ * The budget is greater than an idle window; "up to two times" starts with function and the upper limit of attempt is uniformly controlled.
++     */
++    if (code === 'EVIDENCE_MISSING') {
++        return Number(remainingMs) > Number(idleTimeoutMs);
++    }
+     return true;
+ }
+ /*
+@@ -2056,6 +2067,7 @@ async function executeSubtask(ctx, record, stage, subtask, options) {
+                         return;
+                     writeSubtaskStatus(record, subtask.id, { ackOverdue: true }, guard);
+                 }, ASSIGN_ACK_NOTICE_MS);
++ // [2.2.9][handle-policy] Health category (T1 report R7): only throw out the "Delivered but not responded" prompt once, keep unref.
+                 noticeTimer.unref?.();
+                 ackTimers.push(noticeTimer);
+                 /*
+@@ -2090,7 +2102,8 @@ async function executeSubtask(ctx, record, stage, subtask, options) {
+                         child.controller.abort(new PlanError(message, 'CHILD_NO_ACK', { subtaskId: subtask.id }));
+                     }
+                 }, ASSIGN_ACK_DEADLINE_MS);
+-                deadlineTimer.unref?.();
++ // [2.2.9][handle-policy] Convergence class (T1 report R2): 180s no-ack judgment must be truly triggered; when unref
++ // The naked loop is emptied and the row is suspended before judgment (CI cancelled red cross root cause family). Both ack and closing paths are cleared by clearAckTimers.
+                 ackTimers.push(deadlineTimer);
+                 const idleTimeoutMs = normaliseIdleTimeout(options.idleTimeoutMs);
+                 // [2.2.0][T4/O-3b][O-4d] Dual timing source (scheme §2.5): watchdog hardMs and this attempt
+@@ -2267,6 +2280,56 @@ async function executeSubtask(ctx, record, stage, subtask, options) {
+                     settleFromOutput(record, subtask, output, guard, options, settleVerdict, probeInterruptedEvidence(output, subtask, options.cwd, options.artifactExists));
+                     return;
+                 }
++                /*
++ * [2.2.9] result block **missing** (subsession closing exception: error/truncation/timeout) = with unparsable
++ * Bounded feedback to retry from the same family will be given, and on-board settlement backup will be given priority.
++                 *
++ * Root cause of red letter recurrence (user 2026-11-10 screenshot: T1 timeout/missing settlement→blocked→cascade
++ * Freeze → "Ended·Need to be processed"): The only carrier of settlement is the closing message block, single point, atomic, and none
++ * On-disk backup; after losing blocks, the old implementation is blocked. Now there are two levels of recovery:
++ * ① On-disk backup priority: child session writes the result block JSON before the end according to prompt agreement
++ * reports/wp-settlement-<subtaskId>.json (see plan.ts subprompt);
++ * When the message block is missing, read the file and redo the decision. If it is legal, it will be settled as usual (the source will be archived);
++ * ② There is no backup and the budget is enough for one idle window → throw EVIDENCE_MISSING and feed back the same child session,
++ * Attached is the list of products on the disk and "Only replenish the result block, do not redo the completed work"; retry will only be exhausted when it is exhausted
++ * By actual blocked (existing settleFromOutput path, strictness remains unchanged: missing will never count done).
++                 */
++                if (settleVerdict && settleVerdict.verification === 'unverified'
++ && /result block is missing/i.test(String(settleVerdict.error?? ''))) {
++                    const settleBackup = join(options.cwd ?? process.cwd(), 'reports', `wp-settlement-${subtask.id}.json`);
++                    let backupVerdict = null;
++                    let backupText = '';
++                    try {
++                        backupText = readFileSync(settleBackup, 'utf8');
++                        backupVerdict = adjudicateResult({
++                            output: backupText,
++                            strict: true,
++                            expectedAcceptance: Array.isArray(subtask?.acceptance) ? subtask.acceptance : [],
++                        });
++ if (!backupVerdict || /result block is missing|cannot be parsed/i.test(String(backupVerdict.error?? '')))
++                            backupVerdict = null;
++                    }
++                    catch {
++                        backupVerdict = null;
++                    }
++                    if (backupVerdict) {
++                        settleFromOutput(record, subtask, backupText, guard, options, backupVerdict, probeInterruptedEvidence(backupText, subtask, options.cwd, options.artifactExists));
++                        record.errors = [
++                            ...(record.errors ?? []),
++ `${subtask.id}: Message result block is missing, on-disk settlement backup ${settleBackup} ([2.2.9] recovery path) has been adopted`,
++                        ].slice(-20);
++                        return;
++                    }
++                    const missingLanded = probeInterruptedArtifacts(output, subtask, options.cwd, options.artifactExists);
++ const missingError = new PlanError('The result block is missing and this return cannot be settled (the work itself does not count as failure)'
++                        + (missingLanded.length > 0
++? `; The product on disk has been verified: ${missingLanded.slice(0, 6).join('、')}`
++                            : '')
++ + '——Do not redo the completed work, only submit the complete structured result block (WORKPLAN_EVIDENCE is marked as a pair, JSON is legal) and then re-report', 'EVIDENCE_MISSING', { subtaskId: subtask.id });
++                    if (shouldRetryAttempt(missingError, attempt, deadline - Date.now(), idleTimeoutMs)) {
++                        throw missingError;
++                    }
++                }
+                 /*
+                  * [1.7.0] Evidence decides the verdict.
+                  *
+@@ -3037,7 +3100,9 @@ export async function dispatchPlan(ctx, record, options) {
+         // [2.2.5][Hotfix] Double insurance: Even if the sentinel value/configuration is changed to an over-limit value in the future, the delay will be clamped
+         // Node setTimeout is within the upper limit to prevent "1ms trigger" whole-round flash kills.
+     }, Math.min(Math.max(1000, deadline - Date.now()), ROUND_TIMER_MAX_MS));
+-    totalTimer.unref?.();
++ // [2.2.9][handle-policy] Convergence class (T1 reports R1, P0): Round total budget timer must actually fire (similar to 2.2.8
++ // Fixed attempt upper limit timer isomorphism); naked loop is drained before TOTAL_TIMEOUT when unref → node:test judgment
++ // canceledByParent → CI red cross. The closing path finally has clearTimeout(totalTimer) and will not hang host.
+     record.dispatchedAt = Date.now();
+     record.phase = 'executing';
+     record.updatedAt = record.dispatchedAt;
+@@ -5525,7 +5590,9 @@ export function createWorkplanRuntime(ctx, options = {}) {
+                 ctx.logger?.warn?.(`dsh-workplan: Automatic continuation failed: ${error instanceof Error ? error.message : String(error)}`);
+             }
+         }, decision.delayMs);
+-        timer.unref?.();
++ // [2.2.9][handle-policy] Convergence category (T1 report R3): The automatic continuation timer is the only driver for plan to move to the next round.
++ // unref will never continue running in a naked loop, and plan will stop silently. clearAutoResumeTimer in manualdispatch/STATUSWriting/
++ // Cancel/instruction/dispose/rearm All paths are canceled uniformly; the delay itself is bounded and host will not be suspended.
+         book.timer = timer;
+         return decision;
+     }
+@@ -6155,6 +6222,7 @@ export function createWorkplanRuntime(ctx, options = {}) {
+             }
+             stop();
+         }, INSTRUCTION_POLL_MS);
++ // [2.2.9][handle-policy] Health category (T1 report R8): receipt polling only provides advance confirmation, deadline judgment is guaranteed, and unref is retained.
+         poll.unref?.();
+         timers.push(poll);
+         const notice = setTimeout(() => {
+@@ -6167,6 +6235,7 @@ export function createWorkplanRuntime(ctx, options = {}) {
+                 // The row moved on between the read and the write; nothing to report.
+             }
+         }, INSTRUCTION_ACK_NOTICE_MS);
++ // [2.2.9][handle-policy] Health category (T1 report R9): only drop the "instruction not receipt" prompt once, keep unref.
+         notice.unref?.();
+         timers.push(notice);
+         const deadline = setTimeout(() => {
+@@ -6194,7 +6263,8 @@ export function createWorkplanRuntime(ctx, options = {}) {
+             }
+             stop();
+         }, INSTRUCTION_ACK_DEADLINE_MS);
+-        deadline.unref?.();
++ // [2.2.9][handle-policy] closing class (T1 report R5): indicates that the no-ack judgment must be truly triggered; triggering /receipt is stop()
++ // clears the entire set of timers, the delay is bounded (INSTRUCTION_ACK_DEADLINE_MS), and host will not be suspended.
+         timers.push(deadline);
+     }
+     /**
+diff --git a/lib/watchdog.js b/lib/watchdog.js
+index 42fc600..811bc6b 100644
+--- a/lib/watchdog.js
++++ b/lib/watchdog.js
+@@ -211,7 +211,8 @@ export function createProgressWatchdog(input) {
+             finish(reason);
+     };
+     timer = setInterval(poll, pollMs);
+-    timer.unref?.();
++ // [2.2.9][handle-policy] closure class (T1 report R4): watchdog is the final closure guarantee for stuck subtasks, when unref
++ // Watchdog fails in naked loop. finish()/stop() are all clearInterval, the life cycle is bound to subtask attempt, and host will not be suspended.
+     return {
+         fired,
+         stop() {
+diff --git a/package.json b/package.json
+index 33df01a..5a801b2 100644
+--- a/package.json
++++ b/package.json
+@@ -68,7 +68,7 @@
+     "clean": "rm -rf dist dist-tests",
+     "build": "rm -rf dist && tsc -p tsconfig.json && cp dist/*.js lib/ && cp dist/client.js client.js",
+     "check": "tsc -p tsconfig.json --noEmit",
+-    "test": "npm run build && rm -rf dist-tests && tsc -p tsconfig.test.json && node --test dist-tests/tests/*.test.js",
++    "test": "npm run build && rm -rf dist-tests && tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
+     "verify": "npm run check && npm test",
+     "preview": "node scripts/render-preview.ts --emit"
+   },
+diff --git a/scripts/run-tests.mjs b/scripts/run-tests.mjs
+new file mode 100644
+index 0000000..525aaf6
+--- /dev/null
++++ b/scripts/run-tests.mjs
+@@ -0,0 +1,58 @@
++#!/usr/bin/env node
++/**
++ * [2.2.9][P-4] test runner (end of package.json `test` script):
++ * ① Give each test child process injection global with `--import dist-tests/tests/setup-event-loop-anchor.js`
++ * Event loop anchor (probe evidence: --import only enters the child process, the after() hook is cleaned up normally, and the runner is not suspended);
++ * ② Force TAP output and **hard assertion canceled === 0**: any canceledByParent is explicitly named and exit 1,
++ * No longer only rely on the exit code of node --test to indirectly reflect - put the two types of problems "fail red" and "cancelled red" in the log layer
++ * Just distinguish them (`pass 663/fail 0/cancelled 3` in the 2.2.6 accident was regarded as a lesson of "almost green").
++ * ③ The summary line explicitly prints pass/fail/cancelled/exit for direct evidence collection from local and CI logs.
++ */
++import { spawn } from 'node:child_process'
++import { readdirSync } from 'node:fs'
++import { join, resolve } from 'node:path'
++import { pathToFileURL } from 'node:url'
++
++const root = resolve(process.cwd())
++const testsDir = join(root, 'dist-tests', 'tests')
++const anchor = join(testsDir, 'setup-event-loop-anchor.js')
++const files = readdirSync(testsDir).filter((f) => f.endsWith('.test.js')).sort().map((f) => join(testsDir, f))
++if (files.length === 0) {
++ console.error('[run-tests] There is no *.test.js under dist-tests/tests: run tsc -p tsconfig.test.json' first)
++  process.exit(1)
++}
++
++const child = spawn(
++  process.execPath,
++  ['--import', pathToFileURL(anchor).href, '--test', '--test-reporter=tap', ...files],
++  { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], env: process.env },
++)
++
++let out = ''
++child.stdout.on('data', (chunk) => {
++  out += chunk
++  process.stdout.write(chunk)
++})
++child.on('error', (error) => {
++ console.error(`[run-tests] Unable to start test process: ${error.message}`)
++  process.exit(1)
++})
++child.on('close', (code) => {
++  const grab = (label) => {
++    const m = out.match(new RegExp(`^(?:#|ℹ)\\s+${label}\\s+(\\d+)`, 'm'))
++    return m ? Number(m[1]) : null
++  }
++  const cancelled = grab('cancelled') ?? 0
++  const pass = grab('pass')
++  const fail = grab('fail')
++  console.error(`[run-tests] pass=${pass ?? '?'} fail=${fail ?? '?'} cancelled=${cancelled} exit=${code}`)
++  if (cancelled > 0) {
++    console.error(
++ '[run-tests] ❌ canceled > 0: Event loop emptying leads to node:test Cancel waiting test case'
++ + ' (CI red cross root family, T1 report §1). Checking order: ① Whether tests/handle-policy.test.ts is red (conclusion timer'
++ + ' is unref); ② Whether setup-event-loop-anchor is still --import injection (event-loop-anchor-global.test.ts). ',
++    )
++    process.exit(1)
++  }
++  process.exit(code ?? 1)
++})
+diff --git a/src/plan.ts b/src/plan.ts
+index a049556..59b0bfa 100644
+--- a/src/plan.ts
++++ b/src/plan.ts
+@@ -5003,6 +5003,7 @@ export function buildChildPrompt({
+     EVIDENCE_MARKER_BEGIN,
+     '{"status":"done","blockedReason":"","phases":{"planning":{"problemAnalysis":["Problem 1 to be solved (including current situation/constraints/unknown/main contradictions)"],"constraints":["..."],"unknowns":["..."],"approach":["Step 1: What to do → What to produce → How to prove"]},"execution":{"steps":["Actual execution steps"],"deviations":[]},"verification":{"allPassed":true,"checks":[{"criterion":"A1","method":"How to verify","evi dence":"Command output/file/reference"}],"requirementCheck":"Check the results of the user's original requirements one by one","retrospective":{"problems":["Problems encountered this time (phenomenon + root cause)"],"detours":["Detours taken/rework/Invalid attempts; if it is true, write []"],"resolutions":["How it was resolved in the end"],"prevention":["How to prevent recurrence in the future: first..."]}}},"acceptance":[{"criterion":"A1 Copy the original text of acceptance criteria above here","result":"pass","evidence":"Use command output, file path or reference to prove"}],"artifacts":[{"kind":"file","ref": "Path relative to the working directory"}],"needs":[],"question":"","options":[],"timeSpentMinutes":0,"finalEstimateMinutes":0}',
+     EVIDENCE_MARKER_END,
++ '- [2.2.9] on-disk settlement backup (required): Before sending the result block, write the same copy of JSON to reports/wp-settlement-<your subtask ID>.json (relative to the working directory). When the closing message is lost due to exception (error/truncation/timeout), host will automatically adopt the backup settlement to avoid "completed work" being misjudged as "missing return" and being blocked and cascading to freeze downstream. ',
+     '- status can only be done / blocked / partial; partial will be treated as blocked. ',
+     '- acceptance must cover the above acceptance criteria one by one: criteria start with A1, A2... (the number cannot be omitted); result can only be pass / fail / unverified. If you cannot confirm, write unverified instead of pass. ',
+     '- artifacts Write the files (kind=file, ref uses relative paths), links (kind=url) or notes (kind=note) that you actually produced or modified. ',
+diff --git a/src/runtime.ts b/src/runtime.ts
+index 1781200..7361f94 100644
+--- a/src/runtime.ts
++++ b/src/runtime.ts
+@@ -13,7 +13,7 @@
+  */
+ 
+ import { randomUUID } from 'node:crypto'
+-import { existsSync, realpathSync, statSync } from 'node:fs'
++import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+ 
+ import {
+@@ -1198,7 +1198,8 @@ async function disposeActivation(activation: any, record: any, subtaskId: string
+       activation.dispose(),
+       new Promise((_: any, reject: any) => {
+         timer = setTimeout(() => reject(new Error('dispose timeout')), DISPOSE_TIMEOUT_MS)
+-        timer.unref?.()
++ // [2.2.9][handle-policy] closure class (T1 report R6): dispose timeout arm must actually trigger,
++ // unref When the naked event loop is used, the process is emptied first, the race never settles, and no error is reported. Below finally clearTimeout as usual.
+       }),
+     ])
+   } catch (error: any) {
+@@ -1733,6 +1734,16 @@ export function shouldRetryAttempt(error: any, attempt: any, remainingMs: any, i
+   if (code === 'EVIDENCE_UNPARSABLE') {
+     return Number(remainingMs) > Number(idleTimeoutMs)
+   }
++  /*
++ * [2.2.9] The missing result block is the same as unparsable (user 2026-11-10 red letter recurrence family):
++ * The only carrier of settlement is the closing message block, any abnormal closing (error/truncation/timeout) will be lost;
++ * The old implementation is blocked once missing and freezes downstream in cascade (the red text on the kanban board is "pending decision/need to be processed"
++ * One of the recurring structural root causes). Feedback and reporting (do not redo completed work) also require remaining
++ * The budget is greater than an idle window; "up to two times" starts with function and the upper limit of attempt is uniformly controlled.
++   */
++  if (code === 'EVIDENCE_MISSING') {
++    return Number(remainingMs) > Number(idleTimeoutMs)
++  }
+   return true
+ }
+ 
+@@ -2137,6 +2148,7 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+           if (row?.closure !== 'assigned' || row?.dispatchSeq !== dispatchSeq) return
+           writeSubtaskStatus(record, subtask.id, { ackOverdue: true }, guard)
+         }, ASSIGN_ACK_NOTICE_MS)
++ // [2.2.9][handle-policy] Health category (T1 report R7): only throw out the "Delivered but not responded" prompt once, keep unref.
+         noticeTimer.unref?.()
+         ackTimers.push(noticeTimer)
+         /*
+@@ -2170,7 +2182,8 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+             child.controller.abort(new PlanError(message, 'CHILD_NO_ACK', { subtaskId: subtask.id }))
+           }
+         }, ASSIGN_ACK_DEADLINE_MS)
+-        deadlineTimer.unref?.()
++ // [2.2.9][handle-policy] Convergence class (T1 report R2): 180s no-ack judgment must be truly triggered; when unref
++ // The naked loop is emptied and the row is suspended before judgment (CI cancelled red cross root cause family). Both ack and closing paths are cleared by clearAckTimers.
+         ackTimers.push(deadlineTimer)
+         const idleTimeoutMs = normaliseIdleTimeout(options.idleTimeoutMs)
+         // [2.2.0][T4/O-3b][O-4d] Dual timing source (scheme §2.5): watchdog hardMs and this attempt
+@@ -2354,6 +2367,59 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+             probeInterruptedEvidence(output, subtask, options.cwd, options.artifactExists))
+           return
+         }
++        /*
++ * [2.2.9] result block **missing** (subsession closing exception: error/truncation/timeout) = with unparsable
++ * Bounded feedback to retry from the same family will be given, and on-board settlement backup will be given priority.
++         *
++ * Root cause of red letter recurrence (user 2026-11-10 screenshot: T1 timeout/missing settlement→blocked→cascade
++ * Freeze → "Ended·Need to be processed"): The only carrier of settlement is the closing message block, single point, atomic, and none
++ * On-disk backup; after losing blocks, the old implementation is blocked. Now there are two levels of recovery:
++ * ① On-disk backup priority: child session writes the result block JSON before the end according to prompt agreement
++ * reports/wp-settlement-<subtaskId>.json (see plan.ts subprompt);
++ * When the message block is missing, read the file and redo the decision. If it is legal, it will be settled as usual (the source will be archived);
++ * ② There is no backup and the budget is enough for one idle window → throw EVIDENCE_MISSING and feed back the same child session,
++ * Attached is the list of products on the disk and "Only replenish the result block, do not redo the completed work"; retry will only be exhausted when it is exhausted
++ * By actual blocked (existing settleFromOutput path, strictness remains unchanged: missing will never count done).
++         */
++        if (settleVerdict && settleVerdict.verification === 'unverified'
++ && /result block is missing/i.test(String(settleVerdict.error?? ''))) {
++          const settleBackup = join(options.cwd ?? process.cwd(), 'reports', `wp-settlement-${subtask.id}.json`)
++          let backupVerdict: any = null
++          let backupText = ''
++          try {
++            backupText = readFileSync(settleBackup, 'utf8')
++            backupVerdict = adjudicateResult({
++              output: backupText,
++              strict: true,
++              expectedAcceptance: Array.isArray(subtask?.acceptance) ? subtask.acceptance : [],
++            })
++ if (!backupVerdict || /result block is missing|cannot be parsed/i.test(String(backupVerdict.error?? ''))) backupVerdict = null
++          } catch {
++            backupVerdict = null
++          }
++          if (backupVerdict) {
++            settleFromOutput(record, subtask, backupText, guard, options, backupVerdict,
++              probeInterruptedEvidence(backupText, subtask, options.cwd, options.artifactExists))
++            record.errors = [
++              ...(record.errors ?? []),
++ `${subtask.id}: Message result block is missing, on-disk settlement backup ${settleBackup} ([2.2.9] recovery path) has been adopted`,
++            ].slice(-20)
++            return
++          }
++          const missingLanded = probeInterruptedArtifacts(output, subtask, options.cwd, options.artifactExists)
++          const missingError = new PlanError(
++ 'The result block is missing and this return cannot be settled (the work itself does not count as failure)'
++              + (missingLanded.length > 0
++? `; The product on disk has been verified: ${missingLanded.slice(0, 6).join('、')}`
++                : '')
++ + '——Do not redo the completed work, only submit the complete structured result block (WORKPLAN_EVIDENCE is marked as a pair, JSON is legal) and then resubmit',
++            'EVIDENCE_MISSING',
++            { subtaskId: subtask.id },
++          )
++          if (shouldRetryAttempt(missingError, attempt, deadline - Date.now(), idleTimeoutMs)) {
++            throw missingError
++          }
++        }
+         /*
+          * [1.7.0] Evidence decides the verdict.
+          *
+@@ -3112,7 +3178,9 @@ export async function dispatchPlan(ctx: any, record: any, options: any) {
+     // [2.2.5][Hotfix] Double insurance: Even if the sentinel value/configuration is changed to an over-limit value in the future, the delay will be clamped
+     // Node setTimeout is within the upper limit to prevent "1ms trigger" whole-round flash kills.
+   }, Math.min(Math.max(1000, deadline - Date.now()), ROUND_TIMER_MAX_MS))
+-  totalTimer.unref?.()
++ // [2.2.9][handle-policy] Convergence class (T1 reports R1, P0): Round total budget timer must actually fire (similar to 2.2.8
++ // Fixed attempt upper limit timer isomorphism); naked loop is drained before TOTAL_TIMEOUT when unref → node:test judgment
++ // canceledByParent → CI red cross. The closing path finally has clearTimeout(totalTimer) and will not hang host.
+   record.dispatchedAt = Date.now()
+   record.phase = 'executing'
+   record.updatedAt = record.dispatchedAt
+@@ -5675,7 +5743,9 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+         ctx.logger?.warn?.(`dsh-workplan: Automatic continuation failed: ${error instanceof Error ? error.message : String(error)}`)
+       }
+     }, decision.delayMs)
+-    timer.unref?.()
++ // [2.2.9][handle-policy] Convergence category (T1 report R3): The automatic continuation timer is the only driver for plan to move to the next round.
++ // unref will never continue running in a naked loop, and plan will stop silently. clearAutoResumeTimer in manualdispatch/STATUSWriting/
++ // Cancel/instruction/dispose/rearm All paths are canceled uniformly; the delay itself is bounded and host will not be suspended.
+     book.timer = timer
+     return decision
+   }
+@@ -6298,6 +6368,7 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+       }
+       stop()
+     }, INSTRUCTION_POLL_MS)
++ // [2.2.9][handle-policy] Health category (T1 report R8): receipt polling only provides advance confirmation, deadline judgment is guaranteed, and unref is retained.
+     poll.unref?.()
+     timers.push(poll)
+     const notice = setTimeout(() => {
+@@ -6308,6 +6379,7 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+         // The row moved on between the read and the write; nothing to report.
+       }
+     }, INSTRUCTION_ACK_NOTICE_MS)
++ // [2.2.9][handle-policy] Health category (T1 report R9): only drop the "instruction not receipt" prompt once, keep unref.
+     notice.unref?.()
+     timers.push(notice)
+     const deadline = setTimeout(() => {
+@@ -6331,7 +6403,8 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+       }
+       stop()
+     }, INSTRUCTION_ACK_DEADLINE_MS)
+-    deadline.unref?.()
++ // [2.2.9][handle-policy] closing class (T1 report R5): indicates that the no-ack judgment must be truly triggered; triggering /receipt is stop()
++ // clears the entire set of timers, the delay is bounded (INSTRUCTION_ACK_DEADLINE_MS), and host will not be suspended.
+     timers.push(deadline)
+   }
+ 
+diff --git a/src/watchdog.ts b/src/watchdog.ts
+index f1f32c4..28b44f6 100644
+--- a/src/watchdog.ts
++++ b/src/watchdog.ts
+@@ -262,7 +262,8 @@ export function createProgressWatchdog(input: {
+   }
+ 
+   timer = setInterval(poll, pollMs)
+-  timer.unref?.()
++ // [2.2.9][handle-policy] closure class (T1 report R4): watchdog is the final closure guarantee for stuck subtasks, when unref
++ // Watchdog fails in naked loop. finish()/stop() are all clearInterval, the life cycle is bound to subtask attempt, and host will not be suspended.
+ 
+   return {
+     fired,
+diff --git a/tests/event-loop-anchor-global.test.ts b/tests/event-loop-anchor-global.test.ts
+new file mode 100644
+index 0000000..bdc759d
+--- /dev/null
++++ b/tests/event-loop-anchor-global.test.ts
+@@ -0,0 +1,25 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++
++/*
++ * [2.2.9][P-2] injection self-test of global event loop anchor (troubleshooting T1 report RC-2 "Fixing hierarchical misalignment" + RC-3 "Verification environment
++ * inconsistent with the fault environment").
++ *
++ * Anchor by scripts/run-tests.mjs to `--import tests/setup-event-loop-anchor.js` injection per test child process:
++ * As long as the anchor is there, there will always be a ref'd handle in the test child process, "loop emptying → node 22 determines the waiting use case
++ * "cancelledByParent" race condition is structurally untriggerable on any node version - no longer dependency runner has its own handle
++ * The version difference (the root of node 26 fake green), and no longer dependency manually add anchors to each file (12/97 coverage, new files are leaked).
++ *
++ * This test is red: It means that the --import connection is broken (script/path/compiled product change), the overall protection fails, and must be repaired before it can be trusted
++ * The conclusion of any round of "local all-green".
++ */
++test('[2.2.9][P-2] global event loop anchor has injection this test child process and is a ref handle', () => {
++  const anchor = (globalThis as any).__DSH_WORKPLAN_EVENT_LOOP_ANCHOR__
++  assert.ok(
++    anchor,
++ 'tests/setup-event-loop-anchor without --import injection: canceledByParent red cross protection fails under bare event loop (CI node 22)'
++ + '(T1 reports RC-2/RC-3). Check the package.json test script with scripts/run-tests.mjs. ',
++  )
++ assert.equal(typeof anchor.hasRef, 'function', 'Anchor should be node timer handle (Timeout)')
++ assert.equal(anchor.hasRef(), true, 'Anchors must be in ref state: unref anchors cannot prevent loop emptying')
++})
+diff --git a/tests/handle-policy.test.ts b/tests/handle-policy.test.ts
+new file mode 100644
+index 0000000..5d73ed3
+--- /dev/null
++++ b/tests/handle-policy.test.ts
+@@ -0,0 +1,83 @@
++import assert from 'node:assert/strict'
++import { readdirSync, readFileSync } from 'node:fs'
++import path from 'node:path'
++import test from 'node:test'
++
++/*
++ * [2.2.9][P-3] handle-policy static guard - T1 root cause report (docs/rootcause-red-x-recurrence-20261110-T1.md)
++ * §4.1 Executable contract for timer classification, fixing the root cause of RC-1 (handle policy binary conflict).
++ *
++ * Caliber:
++ * - Convergence timer (if it is not triggered, subtask/round cannot reach the final state: attempt upper limit, total round budget, no-ack deadline,
++ * auto-resume, watchdog, dispose timeout) ** disable unref ** - unref = allow process under node:test/bare event loop
++ * Empty and exit before closing → canceledByParent → CI red cross (2.2.6/2.2.7 root cause family of two recurrences). its life cycle
++ * Managed by the clearTimeout/clearInterval of the convergence path, host (the same caliber as the 2.2.8 attempt method) will not be suspended.
++ * - Hygiene timer (does not trigger and only throws one notification/polling: noticeTimer, poll, notice) **Must retain unref**——
++ * plugin must not drag down a closing DSH host (original hygiene motivation for 9f0de34).
++ *
++ * Any new timer in the future: default must not be unref; if it is indeed a health category, it must be explicitly added to this test whitelist and attached with the classification reason, otherwise it will be red.
++ * This is the anti-regressiongate of "unclassified or red": solidify the one-time diagnostics into a continuous contract.
++ */
++const SRC_DIR = path.resolve(process.cwd(), 'src')
++
++/** Health category unref whitelist: handle name → number of occurrences (accurate contract, any more and less will be red). */
++const HYGIENE_WHITELIST: Record<string, number> = {
++ // runtime.ts dispatch ack prompt (T1 R7)
++  noticeTimer: 1,
++ // runtime.ts instructs receipt polling (T1 R8)
++  poll: 1,
++ // runtime.ts indicates no receipt prompt (T1 R9)
++  notice: 1,
++}
++
++/** Historical accident point blacklist: Explicitly named, the most straightforward error report is given when returning (it is a double insurance with the whitelist check). */
++const CONVERGENCE_FORBIDDEN = ['timer', 'totalTimer', 'deadlineTimer', 'deadline', 'attemptTimer']
++
++function collectUnrefNames(file: string): string[] {
++  const text = readFileSync(path.join(SRC_DIR, file), 'utf8')
++  const names: string[] = []
++  for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*\.\s*unref/g)) names.push(m[1])
++  return names
++}
++
++test('[2.2.9][P-3] handle-policy: src/ All unref point === Sanitary whitelist (unref prohibited for binding category)', () => {
++  const files = readdirSync(SRC_DIR).filter((f) => f.endsWith('.ts')).sort()
++ assert.ok(files.includes('runtime.ts') && files.includes('watchdog.ts'), 'src/ layout changes, this guard needs to be updated synchronously')
++
++  const found = new Map<string, string[]>()
++  for (const f of files) {
++    const names = collectUnrefNames(f)
++    if (names.length > 0) found.set(f, names)
++  }
++
++ // 1) Exact set contract: Only the three health points of runtime.ts allow unref.
++  assert.deepEqual(
++    Object.fromEntries([...found.entries()].map(([f, n]) => [f, n.sort()])),
++    { 'runtime.ts': ['notice', 'noticeTimer', 'poll'] },
++ 'The unref point is inconsistent with the handle-policy contract: the closing timer (must be triggered to reach the final state) prohibits unref;'
++ + 'New health timers must be explicitly added to the tests/handle-policy.test.ts whitelist and attached with classification reasons. '
++ + 'See docs/rootcause-red-x-recurrence-20261110-T1.md §3/§4.1 for background. ',
++  )
++
++ // 2) Blacklist explicit verification: historical accident handle names are never regression (the error message directly points to the accident family).
++  for (const [f, names] of found) {
++    for (const n of names) {
++      assert.ok(
++        !CONVERGENCE_FORBIDDEN.includes(n),
++ `${f}: The binding timer "${n}" must not be unref (CI cancelled red cross root family, T1 report R1-R6)`,
++      )
++    }
++  }
++
++ // 3) Whitelist count verification: Health category unref will also be red if it is accidentally deleted (reverse regression: plugin drags the closed host).
++  for (const [name, count] of Object.entries(HYGIENE_WHITELIST)) {
++    const actual = (found.get('runtime.ts') ?? []).filter((n) => n === name).length
++ assert.equal(actual, count, `The hygiene timer "${name}" should be kept at unref ${count} (actual ${actual}): deleting it will drag the closed host`)
++  }
++})
++
++test('[2.2.9][P-3] handle-policy: watchdog closing interval must not regression unref (T1 R4)', () => {
++  const text = readFileSync(path.join(SRC_DIR, 'watchdog.ts'), 'utf8')
++ assert.ok(!/\.unref/.test(text), 'watchdog.ts appears unref: watchdog is the final closure guarantee for stuck subtasks, and the ref handle must be maintained')
++ assert.ok(/setInterval\(poll, pollMs\)/.test(text), 'watchdog polling structure changes, this guard needs to be reviewed synchronously')
++})
+diff --git a/tests/npm-test-scope.test.ts b/tests/npm-test-scope.test.ts
+index 8d78187..1176630 100644
+--- a/tests/npm-test-scope.test.ts
++++ b/tests/npm-test-scope.test.ts
+@@ -28,11 +28,30 @@ test('npm test only collects use cases from tests/, the probes of scripts/ do not participate in compilation and
+   const pkg = readJson('package.json')
+   const testScript: string = pkg.scripts.test
+ 
+- // 1. The defaulttest entry only runs dist-tests/tests/*.test.js and does not accept additional directory/file parameters.
++ // 1. [2.2.9] defaulttest entrance is closed to scripts/run-tests.mjs (global event loop anchor --import injection
++ // + canceled===0 hard assertion, see tests/setup-event-loop-anchor.ts / P-2, P-4),
++ // does not accept additional directory/file parameters.
+   assert.match(
+     testScript,
+-    /node --test dist-tests\/tests\/\*\.test\.js$/,
+- `npm test entry must end with node --test dist-tests/tests/*.test.js, actual: ${testScript}`,
++    /node scripts\/run-tests\.mjs$/,
++ `npm test entry must end with node scripts/run-tests.mjs, actual: ${testScript}`,
++  )
++ // 1b. The runner only collects *.test.js from dist-tests/tests and has zero association with the R-W5-01 probe -
++ // The original "run only dist-tests/tests/*.test.js" boundary is explicitly taken over by the runner code.
++  const runner = readFileSync(path.join(root, 'scripts', 'run-tests.mjs'), 'utf8')
++  assert.match(
++    runner,
++    /join\(root,\s*'dist-tests',\s*'tests'\)/,
++ 'run-tests.mjs must only collect test cases from dist-tests/tests',
++  )
++  assert.match(
++    runner,
++    /endsWith\('\.test\.js'\)/,
++ `run-tests.mjs must only collect *.test.js (non-use case files such as setup-event-loop-anchor.js are not allowed into the test collection)`,
++  )
++  assert.ok(
++    !runner.includes('w5-cross-version-check'),
++ 'run-tests.mjs must not reference the R-W5-01 cross-version probe (it belongs to the release list, not to npm test)',
+   )
+   // 2. When compiling test, configuration only accepts src and tests, and explicitly excludes scripts/.
+   const tsconfigTest = readJson('tsconfig.test.json')
+diff --git a/tests/setup-event-loop-anchor.ts b/tests/setup-event-loop-anchor.ts
+new file mode 100644
+index 0000000..4385d01
+--- /dev/null
++++ b/tests/setup-event-loop-anchor.ts
+@@ -0,0 +1,31 @@
++/**
++ * [2.2.9][P-2] global event loop anchor - loaded by scripts/run-tests.mjs as `node --test --import`,
++ * injection per test child process (T1 report RC-2: old fix for per-file manual anchoring, covering 12/97, and touching
++ * The intersection of 9 test files in the unref timer path is empty - the file most in need of protection happens to be All streaking).
++ *
++ * Mechanism: node:test of node 22 will judge the waiting use case as "loop empty and no ref'd handle"
++ * canceledByParent → exit 1 → CI red cross; node 26 is false green (RC-3) because the runner's own handler wins the race.
++ * This anchor holds a ref'd setInterval: there is always a survival handle in the test child process, and the emptying race condition is in ** any node version**
++ * Above are all structurally untriggerable - no more dependencyversion behavioral differences, no more dependency manual enumeration.
++ *
++ * Clean up the third layer (probe evidence, 2026-11-10): ①Normal path node:test after() hook - loaded by --import
++ * The after registered in the module will be bound to the file-level root hook of the sub-process. After the test is completed, clearInterval will be used and the sub-process will exit immediately;
++ * ②failsafe: force the anchor to drop after 10 minutes (unref'd, does not prevent exit), to prevent unexpected hook failure and suspend the child process;
++ * ③The anchor body is no-op interval, with zero business side effects.
++ *
++ * tests/event-loop-anchor-global.test.ts asserts that this module is injected successfully and the handle is in ref state;
++ * The test red = the wiring is broken (script/path/compiled product change), the protection overall fails, and it is forbidden to believe in the "all green" conclusion of the current round.
++ */
++import { after } from 'node:test'
++
++const anchor = setInterval(() => {}, 1_000)
++const failsafe = setTimeout(() => clearInterval(anchor), 600_000)
++failsafe.unref?.()
++;(globalThis as any).__DSH_WORKPLAN_EVENT_LOOP_ANCHOR__ = anchor
++
++try {
++  after(() => clearInterval(anchor))
++} catch {
++ // is not loaded by testcontext (theoretically it does not happen: the probe proves that the runner parent process does not load the --import module):
++ // after When it is unavailable, failsafe will drop the anchor.
++}
+diff --git a/tests/workplan-evidence-missing-retry.test.ts b/tests/workplan-evidence-missing-retry.test.ts
+new file mode 100644
+index 0000000..f725a6f
+--- /dev/null
++++ b/tests/workplan-evidence-missing-retry.test.ts
+@@ -0,0 +1,224 @@
++/*
++ * [2.2.9] Settlement fault tolerance second family: result block **missing** (subsession ending exception: error/truncation/timeout).
++ *
++ * defect scene (user 2026-11-10 screenshot red letter recurrence family): The only carrier of settlement is the closing message block,
++ * Single point, atomic, diskless backup; after block loss, the old implementation will be blocked and cascade frozen downstream
++ * (The board "Ended·Needing Processing/2 Stuck 0/2" appears repeatedly).
++ * The restored contract (this document is nailed down item by item):
++ * A1 EVIDENCE_MISSING and CHILD_NOT_COMPLETED / EVIDENCE_UNPARSABLE have the same gate and bounded retry;
++ * A2 on-disk backup (reports/wp-settlement-<id>.json) exists and is legal → settlement will be adopted upon single activation without feedback;
++ * A3 has no backup → Feed back the same child session "Only re-submit the result block, do not redo the completed work", and it will be done normally after re-submission;
++ * A4 is still missing after the feedback is exhausted → press blocked (verification=unverified), missing will never be counted done;
++ * A5 has unparsable / CHILD_NOT_COMPLETED semantics that are not regression (same as single test verbatim assertion).
++ */
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++
++import {
++  EVIDENCE_MARKER_BEGIN,
++  EVIDENCE_MARKER_END,
++  adjudicateResult,
++  buildPlanMessage,
++} from '../src/plan.js'
++import { createWorkplanRuntime, shouldRetryAttempt } from '../src/runtime.js'
++
++process.env.DSH_WORKPLAN_LESSONS_FILE = join(
++  tmpdir(),
++  `t9-evidence-missing-lessons-${process.pid}.jsonl`,
++)
++
++function phasesFixture() {
++  return {
++    planning: {
++ problemAnalysis: ['Current situation: If the settlement block is missing once, it will be blocked and cascade frozen downstream, and the red letter on the kanban appears repeatedly; Constraints: Missing will never count done, and the existing semantics of the same family will not regression; Unknown: Whether on-disk backup can be adopted; Main contradiction: Recovery path and settlement strictness must coexist in the same gate; Boundary: Only change the settlement chain and prompt agreement. '],
++ constraints: ['Missing never counts done', 'Bounded retry does not loop infinitely'],
++      unknowns: [],
++ approach: ['Step 1: Submit complete result block → Output structured settlement → Proof: row status done and verification=structured'],
++    },
++ execution: { steps: ['complement result block'], deviations: [] },
++    verification: {
++      allPassed: true,
++ checks: [{ criterion: 'A1 channel available', method: 'node --test', evidence: 'pass output' }],
++ requirementCheck: 'Check and pass item by item',
++      retrospective: {
++ problems: ['Phenomena: The sub-session closing exception (error/truncation/timeout) leads to the loss of the result block. The old implementation is blocked once and freezes downstream in cascade; Root cause: The only carrier of settlement is the closing message block, and there is no backup at a single point. '],
++        detours: [],
++ resolutions: ['Add the bounded feedback retry in the same gate as unparsable for the missing family, and add a new on-board settlement backup adoption path. Recovery capability and settlement strictness coexist in the same gate. '],
++ prevention: ['When encountering a closing exception, first write an on-disk backup before sending the message block; any new unique carrier in the settlement chain must be matched with an on-disk backup or a bounded retry recovery path to avoid single points of loss. '],
++      },
++    },
++  }
++}
++
++function compliantOutput() {
++  const payload = {
++    status: 'done',
++    blockedReason: '',
++    phases: phasesFixture(),
++ acceptance: [{ criterion: 'A1 channel available', result: 'pass', evidence: 'node --test pass output' }],
++    artifacts: [],
++    needs: [],
++    question: '',
++    options: [],
++  }
++ return `Done. \n${EVIDENCE_MARKER_BEGIN}\n${JSON.stringify(payload)}\n${EVIDENCE_MARKER_END}`
++}
++
++function proseOnly() {
++ return 'The work is done, the report is as follows: everything is normal. (Forgot to attach the result block)'
++}
++
++function makePlan() {
++  return {
++    planId: 'wp-t9-missing',
++ title: 'Missing settlement acceptance',
++ taskUnderstanding: { originalRequest: 'Verify missing recovery', deliverable: 'No misjudgment' },
++ contradictions: { primary: { statement: 'Recovery and strictness coexist' }, secondary: [], transformationConditions: [] },
++    stages: [{
++      id: 'S1',
++ name: 'implementation',
++ goal: 'delivery',
++ rationale: 'Order priority',
++ checkpoint: 'can be checked',
++      subtasks: [{
++        id: 'T1',
++ title: 'Implementing Channel',
++        department: 'engineering',
++        role: 'engineer',
++ objective: 'Implement the channel and pass acceptance',
++ method: ['implementation', 'test'],
++        inputs: [],
++ outputs: ['reports/t9-check report.md'],
++ acceptance: ['Channel available'],
++ risk: 'low',
++        dependsOn: [],
++      }],
++    }],
++  }
++}
++
++function makeSession(cwd: string) {
++  const events: any[] = []
++  return {
++    id: 'session-t9-missing',
++    header: { createdAt: 1000, cwd },
++    get seq() {
++      return events.length
++    },
++    append(type: string, data: any) {
++      events.push({ type, data })
++      return data
++    },
++    eventAt: (seq: number) => events[seq],
++    events,
++  }
++}
++
++function completed(text: string) {
++  return { stopReason: 'completed', output: [{ type: 'text', text }] }
++}
++
++function makeRuntime(outputs: string[], cwd: string) {
++  const prompts: string[] = []
++  const session = makeSession(cwd)
++  session.append('user/message', buildPlanMessage(makePlan()))
++  const ctx = {
++    logger: { warn() {} },
++    subagents: {
++      startActivation: async (activation: any) => {
++        const prompt = String(activation?.request?.prompt?.[0]?.text ?? '')
++        prompts.push(prompt)
++        const output = outputs.shift() ?? compliantOutput()
++        return {
++          childId: `child-t9-${prompts.length}`,
++          result: Promise.resolve(completed(output)),
++          dispose: async () => {},
++        }
++      },
++    },
++    sessions: { get: () => undefined, list: () => [], eventAt: () => undefined },
++  }
++  const runtime = createWorkplanRuntime(ctx, {
++    totalTimeoutMs: 60_000,
++    idleTimeoutMs: 30_000,
++    childTimeoutMs: 20_000,
++    maxResumes: 4,
++    autoResume: false,
++  })
++  return { session, runtime, prompts }
++}
++
++function rowOf(out: any, id = 'T1') {
++  return (Array.isArray(out?.statuses) ? out.statuses : []).find((item: any) => item.subtaskId === id)
++}
++
++/* --------------------------------------------------------------- Pure function gate */
++
++test('A1/A5: EVIDENCE_MISSING has the same gate as the same family code, attempt≥2 must stop; the existing code does not regression', () => {
++  assert.equal(shouldRetryAttempt({ code: 'EVIDENCE_MISSING' }, 1, 60_000, 10_000), true,
++ 'The budget is enough for an idle window → Missing information must be reported back, not blocked once')
++  assert.equal(shouldRetryAttempt({ code: 'EVIDENCE_MISSING' }, 1, 5_000, 10_000), false,
++ 'Insufficient budget → Obstructed by reality')
++  assert.equal(shouldRetryAttempt({ code: 'EVIDENCE_MISSING' }, 2, 60_000, 10_000), false,
++ 'bounded: never infinite loop')
++ // A5 is not regression: the same family and existing codes are maintained verbatim.
++  assert.equal(shouldRetryAttempt({ code: 'EVIDENCE_UNPARSABLE' }, 1, 60_000, 10_000), true)
++  assert.equal(shouldRetryAttempt({ code: 'CHILD_NOT_COMPLETED' }, 1, 60_000, 10_000), true)
++  assert.equal(shouldRetryAttempt({ code: 'CHILD_NOT_COMPLETED' }, 2, 60_000, 10_000), false)
++})
++
++test('A2 prefix: no marker prose is judged as "result block missing" and verification=unverified (missing will never count done)', () => {
++ const verdict = adjudicateResult({ output: proseOnly(), expectedAcceptance: ['Channel available'] })
++  assert.equal(verdict.status, 'blocked')
++  assert.equal(verdict.verification, 'unverified')
++ assert.match(String(verdict.error), /result block is missing/i)
++})
++
++/* ------------------------------------------------------------------ e2e */
++
++test('A2: On-disk backup is legal → settlement will be adopted after single activation, no feedback or redo', async () => {
++  const cwd = mkdtempSync(join(tmpdir(), 'dsh-wp-t9-'))
++  mkdirSync(join(cwd, 'reports'), { recursive: true })
++  writeFileSync(join(cwd, 'reports', 'wp-settlement-T1.json'), JSON.stringify({
++    status: 'done',
++    blockedReason: '',
++    phases: phasesFixture(),
++ acceptance: [{ criterion: 'A1 channel is available', result: 'pass', evidence: 'on-disk backup' }],
++    artifacts: [],
++    needs: [],
++  }))
++  const { session, runtime, prompts } = makeRuntime([proseOnly()], cwd)
++  const signal = new AbortController().signal
++  const result: any = await runtime.dispatchTool({ session, options: {} }, {}, signal)
++  const row = rowOf(result)
++ assert.equal(prompts.length, 1, 'When the backup can be adopted, it shall not be fed back for the second time')
++ assert.equal(row?.status, 'done', 'Backup settlement: completed work will not be misjudged as missing')
++})
++
++test('A3: No backup → feed back "only resubmit the result block, do not redo", it will be normal after resubmission done', async () => {
++  const cwd = mkdtempSync(join(tmpdir(), 'dsh-wp-t9-'))
++  const { session, runtime, prompts } = makeRuntime([proseOnly(), compliantOutput()], cwd)
++  const signal = new AbortController().signal
++  const result: any = await runtime.dispatchTool({ session, options: {} }, {}, signal)
++  const row = rowOf(result)
++ assert.equal(prompts.length, 2, 'Missing triggers a bounded feedback')
++ assert.match(prompts[1], /result block is missing/i, 'The feedback copywriting is missing')
++ assert.match(prompts[1], /do not redo the completed work/i, 'Feedback prohibits redoing (keeps the placed results)')
++  assert.equal(row?.status, 'done')
++  assert.equal(row?.verification, 'structured')
++})
++
++test('A4: Feedback is exhausted and still missing → press real blocked, missing will never be counted done', async () => {
++  const cwd = mkdtempSync(join(tmpdir(), 'dsh-wp-t9-'))
++  const { session, runtime, prompts } = makeRuntime([proseOnly(), proseOnly(), proseOnly()], cwd)
++  const signal = new AbortController().signal
++  const result: any = await runtime.dispatchTool({ session, options: {} }, {}, signal)
++  const row = rowOf(result)
++ assert.equal(row?.status, 'blocked', 'retry exhausted and blocked')
++ assert.notEqual(row?.verification, 'structured', 'missing will never be counted done/structured')
++ assert.match(String(row?.error?? ''), /result block is missing/i)
++ assert.ok(prompts.length <= 3, 'Bounded: at most two activations')
++})

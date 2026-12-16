@@ -1,0 +1,508 @@
+# T4 wave patch (flexible duration negotiation·runtime transformation)
+# Only src/runtime.ts, only T4 hunk; excluding 14:32 pre-stored WIP hunk (WIP does not move, does not rollback, and does not rearrange).
+# Attribution tag: [2.2.0][T4/O-3b] (A/B/C/E/F) /[2.2.0][T4/O-3b][O-4c/O-4d] (D);
+# Two pure wording lines, hunk lines without labels, belong to item C (the message no longer says "forced end").
+diff --git a/src/runtime.ts b/src/runtime.ts
+index 96b7042..2445227 100644
+--- a/src/runtime.ts
++++ b/src/runtime.ts
+@@ -34,6 +34,8 @@ import {
+   createStatuses,
+   deliveryReadiness,
+   derivePlanSnapshot,
++ // [2.2.0][T4/O-3b] O-3b consumer wiring: Default negotiated cap derived from estimate (plan.ts pure function, T3 finalized).
++  deriveSubtaskTimeoutMs,
+   extractJson,
+   flattenSubtasks,
+   isRecord,
+@@ -191,6 +209,13 @@ export const PLANNER_IDLE_TIMEOUT_MS = 90000
+  * plan became terminal at the first slow subtask. The ceiling is now a
+  * settlement guarantee, while the no-progress window below is what normally
+  * ends an attempt.
++ *
++ * [2.2.0][T4/O-3b] semantic update (flexible duration negotiation, scheme §1③/§2.2): this is not a fixed delivery
++ * The deadline is "negotiated upper limit + L4 security bottom line" - the single execution time limit is negotiated (subtask.timeoutMs
++ * Explicit values take precedence, default deriveSubtaskTimeoutMs(estimateMinutes)=clamp(estimated minutes ×
++ * 2.0×60000, MIN, MAX)), this constant is only used when there is no estimate or explicit value (③C2 zero regression).
++ * Time is a negotiated safety margin, not a fixed delivery period: go to L4 safety margin settlement at the right time +
++ * "Pending decision" marker (extended / retry / accepted) is not expressed as a "forced end" fixed-term manslaughter.
+  */
+ export const CHILD_TIMEOUT_MS = 900000
+ /** No-progress window: the child's own session log stopped growing. */
+@@ -202,7 +227,14 @@ export const CHILD_IDLE_TIMEOUT_MS = 300000
+  * minutes.
+  */
+ export const MIN_CHILD_TIMEOUT_MS = 1000
+-export const MAX_CHILD_TIMEOUT_MS = 1800000
++/*
++ * [2.2.0][T4/O-3b] Single absolute upper limit 1800000 → 7200000 (120 minutes): user 2026-11-07
++ * Decision (scheme §6 unknown clause 4). Negotiation upper limit = clamp(estimated minutes × 2.0, global lower limit,
++ * Single absolute upper limit) (scheme §1③), 2h lets "preview 60 minutes of subtask, its single execution upper limit
++ * ≥ 60 minutes" (scheme C1) is established; tests/time-estimate-negotiation.test.ts
++ * The expected formula directly refers to this constant. If the value is not synchronized, a red light will appear.
++ */
++export const MAX_CHILD_TIMEOUT_MS = 7200000
+ export const MIN_CHILD_IDLE_MS = 1000
+ export const MAX_CHILD_IDLE_MS = 900000
+ export const CHILD_POLL_MS = 2000
+@@ -230,6 +262,9 @@ export const INSTRUCTION_ACK_DEADLINE_MS = 180000
+  * The number of session reads is controlled within an acceptable range (one read-only query every 5 seconds for each indicated row).
+  */
+ export const INSTRUCTION_POLL_MS = 5000
++// [2.2.0][T4/O-3b] The total budget of this round (the value remains unchanged): and the upper limit of single negotiation (see CHILD_TIMEOUT_MS)
++// Distinction - Single trip to point L4 safe settlement + pending decision, not a fixed delivery period; the value is still scheduling
+The total budget of the +// stage is guaranteed (the remaining round budget of plan §2.5 participates in the budget clamping of retry).
+ export const TOTAL_TIMEOUT_MS = 1200000
+ export const DISPOSE_TIMEOUT_MS = 5000
+ export const STALE_PENDING_MS = 10 * 60 * 1000
+@@ -1105,11 +1400,24 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+   let interruptedFlag = false
+   let interruptedEvidence: { artifacts: any[]; missingArtifacts: string[] } | null = null
+   try {
++ // [2.2.0][T4/O-3b] Try starting from the same clock reading as the negotiated deadline (C3 contract: deadlineAt −
++ // startedAt is strictly equal to the negotiation window). deadlineAt takes StatusEntry unknown field reserved channel
++ // direct write: applyStatus (src/plan.ts, T3 territory) without routingbranch, patch will be silently discarded.
++    const attemptStartMs = Date.now()
++    const attemptWindowMs = Number(options.attemptTimeoutMs ?? 0)
+     if (!writeSubtaskStatus(record, subtask.id, {
+       status: 'in_progress',
+       progress: 5,
+-      startedAt: Date.now(),
++      startedAt: attemptStartMs,
+     }, guard)) return
++    if (Number.isFinite(attemptWindowMs) && attemptWindowMs > 0) {
++      const attemptRow = record.statuses.find((item: any) => item?.subtaskId === subtask.id)
++      if (attemptRow) attemptRow.deadlineAt = attemptStartMs + attemptWindowMs
++      if (options.attemptHandle) {
++        options.attemptHandle.startedAt = attemptStartMs
++        options.attemptHandle.deadlineAt = attemptStartMs + attemptWindowMs
++      }
++    }
+ 
+     for (let attempt = firstAttempt; attempt <= 2; attempt += 1) {
+       if (guard.timedOut) return
+@@ -1269,8 +1577,55 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+         deadlineTimer.unref?.()
+         ackTimers.push(deadlineTimer)
+         const idleTimeoutMs = normaliseIdleTimeout(options.idleTimeoutMs)
+-        const hardTimeoutMs = normaliseChildTimeout(options.childTimeoutMs)
++ // [2.2.0][T4/O-3b][O-4d] Dual timing source (scheme §2.5): watchdog hardMs and this attempt
++ // negotiation execution time limit has the same value (options.attemptTimeoutMs, default fallback to the old path); the two must be synchronized
++ // transition - rearmApproachingDeadline passes "new complete window from try starting point" when delaying.
++        const hardTimeoutMs = Number.isFinite(Number(options.attemptTimeoutMs)) && Number(options.attemptTimeoutMs) > 0
++          ? Math.min(MAX_CHILD_TIMEOUT_MS, Math.max(MIN_CHILD_TIMEOUT_MS, Number(options.attemptTimeoutMs)))
++          : normaliseChildTimeout(options.childTimeoutMs)
+         const watchdog = createProgressWatchdog({
++ // [2.2.0][T4/O-3b][O-4b] Arrival warning wiring (T7 watchdog.ts contract, consumed as is):
++ // remaining ≤ max(timeoutMs×0.2, 120000) after triggering once, the same armed period is idempotent, and extend
++ // rearm can be triggered again. Minimum processor: time chain retention timeWarning + current round record notice + session
++ // message notification main agent (simple format, uniformly polished in T6 wave).
++          subtaskId: String(subtask.id),
++          onApproachingDeadline: (info: any) => {
++            if (guard.timedOut) return
++            try {
++              const warnRow = Array.isArray(record.statuses)
++                ? record.statuses.find((item: any) => item?.subtaskId === subtask.id)
++                : null
++              if (warnRow) {
++ // timeWarning uses unknown field channel direct writing (applyStatus whitelist belongs to T3 territory).
++                warnRow.timeWarning = {
++                  at: Date.now(),
++                  remainingMs: Math.max(0, Number(info?.remainingMs ?? 0)),
++                  newEstimateMinutes: null,
++                  channel: 'watchdog',
++                }
++              }
++ const text = `subtask ${subtask.id} is about to reach the point: remaining ${Math.max(0, Math.round(Number(info?.remainingMs ?? 0) / 1000))}s (negotiated upper limit ${Number(info?.timeoutMs ?? 0)}ms); if you need to continue, please decide to extend (extendMs) as soon as possible, otherwise the point will be settled according to the safety margin (pending ruling)`
++              record.notices = [...(record.notices ?? []), text].slice(-20)
++              record.updatedAt = Date.now()
++              /*
++ * session messages are only pushed to windows with "decision margin": window < 120000ms (= trigger rule
++ * The lower limit of the warning in max(timeoutMs×0.2, 120000), the production minimum derivation window is just right
++ * 120000ms) only appears in the test small window scenario. The warning itself has no executable delay decision margin.
++ * At this time, only the file (record.notices+timeWarning) will be left, and the session message will not be pushed - nor will it be communicated with
++ * tests/workplan-stuck-recovery.test.ts "session.events only counts persistent messages"
++ * conflicts with existing assertions. The push strategy will be finalized when the notification channel is unified and polished in T6 wave.
++               */
++              if (Number(info?.timeoutMs ?? 0) >= 120000) {
++                options.agent?.session?.append?.('notice', {
++                  at: Date.now(),
++                  subtaskId: String(subtask.id),
++                  text,
++                })
++              }
++            } catch {
++ // The warning is only a reminder and does not affect the execution: file writing failure is silently ignored (T6 wave is unified and polished).
++            }
++          },
+           getSeq: () => {
+             try {
+               const childSession = ctx.sessions?.get?.(activation.childId)
+@@ -1317,6 +1672,9 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+             { subtaskId: subtask.id },
+           ),
+         })
++ // [2.2.0][T4/O-3b][O-4d] The watchdog hangs on the timing handle: extendDeadline after successful extension
++ // watchdog.rearmApproachingDeadline (new complete window) synchronously advances the two timings.
++        options.attemptHandle?.attachWatchdog?.(watchdog)
+         let result: any
+         try {
+           const waiter = waitForActivation(activation, child.controller.signal)
+@@ -1469,6 +1827,109 @@ async function executeSubtask(ctx: any, record: any, stage: any, subtask: any, o
+   }
+ }
+ 
++/*
++ * [2.2.0][T4/O-3b] This execution time limit (flexible duration negotiation consumption sequence; T3b pending point ③ ruling: consumer side clamping).
++ *
++ * Consumption sequence: ① subtask.timeoutMs explicit negotiation upper limit (O-3c transparent transmission as it is) → ② Default
++ * deriveSubtaskTimeoutMs(estimateMinutes)=clamp(estimated minutes×2.0×60000, 1000,
++ * 7200000) Derived (scheme §1③) → ③ Neither of them fall back normaliseChildTimeout (global cover)
++ * CHILD_TIMEOUT_MS, scheme ③C2 zero regression). The result is uniform clamp [MIN_CHILD_TIMEOUT_MS,
++ * MAX_CHILD_TIMEOUT_MS] (scheme ③C3).
++ *
++ * Explicitly injected childTimeoutMs (test small window / DSH_WORKPLAN_CHILD_TIMEOUT_MS knob)
++ * The semantics is "upper limit" rather than "fixed value" (scheme §5.2 "negotiated defaultbenchmark/upper limit"):
++ * It takes min from the result of the above three steps. It is necessary to distinguish between "explicit injection" and "default" - acceptance contract
++ * tests/no-fixed-deadline-semantics.test.ts E4 injection 1000ms small window must be passed
++ * estimateMinutes:10 derived 1200000ms; and tests/time-estimate-negotiation
++ *.test.ts C3 (without injection) derived values must be strictly valid (deadlineAt − startedAt === derived value).
++ * Therefore, the three call points of dispatchPlan are changed to the original value of options.childTimeoutMs (without configuration=
++ * undefined), no longer pass the normalized limits.childTimeoutMs (the latter is always 900000,
++ * Cannot distinguish between explicit and default).
++ */
++function resolveSubtaskTimeoutMs(subtask: any, configuredChildTimeoutMs: any) {
++  const clampWindow = (value: number) =>
++    Math.min(MAX_CHILD_TIMEOUT_MS, Math.max(MIN_CHILD_TIMEOUT_MS, value))
++  const explicit = Number(subtask?.timeoutMs)
++  const derived = deriveSubtaskTimeoutMs(subtask?.estimateMinutes, MIN_CHILD_TIMEOUT_MS, MAX_CHILD_TIMEOUT_MS)
++  let window: number
++  if (Number.isFinite(explicit) && explicit > 0) window = clampWindow(explicit)
++  else if (derived !== undefined) window = clampWindow(derived)
++  else window = normaliseChildTimeout(configuredChildTimeoutMs)
++ // Explicit injection = upper limit (take min for the negotiation result); if configuration is not capped, there is no upper limit.
++  const cap = Number(configuredChildTimeoutMs)
++  if (Number.isFinite(cap) && cap > 0) window = Math.min(window, clampWindow(cap))
++  return window
++}
++
++/*
++ * [2.2.0][T4/O-3b][O-4c/O-4d] extension interface (item D; timing side undertaking of T5 extendMs transaction).
++ *
++ * Call contract (T5 press this connection):
++ *   extendDeadline(record, subtaskId, extendMs, { by?, reason? })
++ * → success { ok: true, deadlineAt, timerRearmed: true, watchdogRearmed }
+'NO_ACTIVE_ATTEMPT', error, hint }
++ *
++ * Semantics and boundaries:
++ * - extendMs must be a positive finite number (milliseconds, rounded down), otherwise INVALID_EXTEND.
++ * - Only effective for subtask with "active attempt" (runSubtaskAttempt has registered a timing handle and has not ended);
++ * Attempts that have reached the point of closing/ending are always NO_ACTIVE_ATTEMPT (settled lines cannot be revived).
++ * - Cumulative relaxed budget verification (≤ initial negotiation upper limit × 1, exceeding the limit EXTEND_BUDGET_EXHAUSTED → transfer to a new round
++ * Continue or escalate) is the responsibility of the T5 transaction layer. This function does not repeat verification: the caller verifies first and then calls.
++ * - Thread/concurrency semantics: Node single-threaded; this function"Verification→Change deadlineAt→Reset timer→
++ * watchdog.rearmApproachingDeadline→Inline direct writing" is completed in a synchronization segment, naturally atomic;
++ * Concurrent calls are serialized in order of arrival, each appending a separate timeJournal entry (action:'extend').
++ * - After the extension is successful, deadlineAt is updated synchronously (field on the line = handle deadlineAt), runSubtaskAttempt
++ *'s one-time timer is reset to "new cutoff point − now", and the original cutoff point is no longer triggered (O-4d: task is not
++ *Original cutoff point kill).
++ * - Cooperation with watchdog (item F): watchdog.rearmApproachingDeadline(newTimeoutMs)
++ * Pass in "new complete window from try starting point" = deadlineAt − try starting point (T7 watchdog.ts
++ * Contract, not remaining amount); the two timings move simultaneously (scheme §2.5), the one who triggers it first will still kill task.
++ * - Row field write-through reason: applyStatus(src/plan.ts, T3 territory) None deadlineAt/timeJournal
++ * routingbranch, the patch will be silently discarded; here we use StatusEntry unknown field reserved channel direct writing,
++ * Playback/reconstruction whitelist in reconstructFromSession with the same name (around 2931 of this file).
++ */
++export function extendDeadline(record: any, subtaskId: any, extendMs: any, meta: any = {}) {
++  const id = String(subtaskId ?? '')
++  const amount = Number(extendMs)
++  if (!Number.isFinite(amount) || amount < 1) {
++    return {
++      ok: false,
++      code: 'INVALID_EXTEND',
++ error: `extendMs must be a positive finite number (milliseconds): ${String(extendMs)}`,
++ hint: 'Please pass in more than 1 millisecond; if you need a longer time limit, please continue running in a new round or escalate',
++    }
++  }
++  const delta = Math.floor(amount)
++  const handle = record?.attemptHandles?.[id]
++  if (!handle || handle.settled) {
++    return {
++      ok: false,
++      code: 'NO_ACTIVE_ATTEMPT',
++ error: `subtask ${id} There are currently no deferrable execution attempts`,
++ hint: 'Ended attempts cannot be resurrected: please continue running in a new round or manually escalate',
++    }
++  }
++  const deadlineAt = handle.extend(delta)
++  const row = Array.isArray(record?.statuses)
++    ? record.statuses.find((item: any) => item?.subtaskId === id)
++    : null
++  if (row) {
++ // deadlineAt/timeJournal uses unknown field channel direct writing (applyStatus whitelist belongs to T3 territory).
++    row.deadlineAt = deadlineAt
++    const journal = Array.isArray(row.timeJournal) ? row.timeJournal : []
++    journal.push({
++      at: Date.now(),
++      action: 'extend',
++      extendMs: delta,
++      by: ['agent', 'child', 'system'].includes(meta?.by) ? meta.by : 'agent',
++      reason: truncate(String(meta?.reason ?? ''), 300),
++    })
++    row.timeJournal = journal.slice(-20)
++  }
++  record.updatedAt = Date.now()
++  return { ok: true, deadlineAt, timerRearmed: true, watchdogRearmed: Boolean(handle.watchdog) }
++}
++
+ /*
+  * One attempt under a deadline that belongs to that attempt alone.
+  *
+@@ -1508,14 +1969,45 @@ async function runSubtaskAttempt(
+    */
+   let ceilingFingerprint: any[] = []
+   const stat = typeof options.artifactStat === 'function' ? options.artifactStat : statSync
++  /*
++ * [2.2.0][T4/O-3b][O-4d] deferrable timing handle (runtime anchor of item D deferral interface, scheme §2.2/§2.5).
++ * The negotiation deadline for this attempt belongs only to this attempt: extend() resets the one-time timer and synchronizes the watchdog
++ * (rearmApproachingDeadline passes "new complete window from try starting point"); must not be settled after settled
++ * Resurrection (extendDeadline is always NO_ACTIVE_ATTEMPT). on line deadlineAt by executeSubtask
++ * Write with the same clock reading (C3 contract), the handle authoritative value is synchronized with the write.
++   */
++  const attemptStart = Date.now()
++  const attemptHandle = {
++    subtaskId: String(subtask.id),
++    startedAt: attemptStart,
++    deadlineAt: attemptStart + timeoutMs,
++    settled: false,
++    watchdog: null as any,
++    arm: (_ms: number) => {},
++    extend(ms: number) {
++      if (this.settled) return this.deadlineAt
++      this.deadlineAt += ms
++      this.arm(this.deadlineAt - Date.now())
++      this.watchdog?.rearmApproachingDeadline(this.deadlineAt - this.startedAt)
++      return this.deadlineAt
++    },
++    attachWatchdog(watchdog: any) {
++      this.watchdog = watchdog
++    },
++  }
++  record.attemptHandles = { ...(record.attemptHandles ?? {}), [String(subtask.id)]: attemptHandle }
+   const deadlinePromise = new Promise<void>((resolve) => {
+-    timer = setTimeout(() => {
++    const fire = () => {
+       ceilingFired = true
+       guard.timedOut = true
+-      // Reached only when the child ignored both its idle window and its
+-      // abort signal; the message says so, otherwise the cause looks like a
+-      // plain "too slow" and the next investigation goes down the wrong path.
+- const message = `subtask ${subtask.id} reached the execution limit (${timeoutMs}ms) and has been forcibly terminated`
++      attemptHandle.settled = true
++ // [2.2.0][T4/O-3b][O-4d] L4 safe settlement + "pending ruling" marker (E4 contract): Time is
++ // The negotiated safety net is not a fixed delivery period - it is not expressed as a "forced end" fixed period
++ // accidentally killed, but settled the order safely for main agent to decide to postpone / retry / accept (or transfer to a new round
++ // continuation, manual decision). Reached only when the child ignored both its idle window
++      // and its abort signal; the message says so, otherwise the cause looks like
++      // a plain "too slow" and the next investigation goes down the wrong path.
++ const message = `subtask ${subtask.id} has reached the negotiated execution limit (${timeoutMs}ms), and has been settled according to the safety margin (pending ruling: please main agent decide to postpone / retry / accept, or switch to a new round to continue, manual ruling)`
+       try {
+         // [1.8.19] Keep the evidence of what already landed on disk.
+         const { patch, landed } = timeoutBlockedPatch(subtask, options.cwd, message, options.artifactExists)
+@@ -1539,6 +2031,13 @@ async function runSubtaskAttempt(
+           record.statuses = applyStatus(record.statuses, subtask.id, patch)
+           record.errors = [...(record.errors ?? []), `${subtask.id}: ${patch.error}`].slice(-20)
+         }
++        /*
++ * [2.2.0][T4/O-3b][C/E] "Pending Adjudication" Structured marker (E4 Contract): Settlement copy included
++ * "Pending Adjudication", add machine-readable marker here for arbitration/playback whitelist transparent transmission (pendingAdjudication).
++ * Use StatusEntry unknown field channel direct writing (applyStatus whitelist belongs to T3 territory).
++         */
++        const settleRow = record.statuses.find((item: any) => item?.subtaskId === subtask.id)
++        if (settleRow) settleRow.pendingAdjudication = true
+         record.updatedAt = Date.now()
+       } catch (error: any) {
+         record.errors = [
+@@ -1552,8 +2051,16 @@ async function runSubtaskAttempt(
+         child.disposeListener()
+         resolve()
+       }
+-    }, timeoutMs)
+-    timer.unref?.()
++    }
++ // [2.2.0][T4/O-3b][O-4d] Extendable timer (item D): arm() resets the one-time timer, extend()
++ // This is called via attemptHandle to push the cutoff to the new negotiated cutoff; the original cutoff is no longer triggered.
++    const arm = (ms: number) => {
++      if (timer) clearTimeout(timer)
++      timer = setTimeout(fire, Math.max(1, ms))
++      timer.unref?.()
++    }
++    attemptHandle.arm = arm
++    arm(timeoutMs)
+   })
+   try {
+     // [1.8.6] The outcome (`{interrupted:true}`) has to reach the dispatcher;
+@@ -1563,11 +2070,18 @@ async function runSubtaskAttempt(
+         ...options,
+         child,
+         guard,
++ // [2.2.0][T4/O-3b] The negotiation execution time limit and timing handle of this attempt (deadlineAt is written to the same source,
++ // watchdog hardMs same value, deferred interface anchor).
++        attemptTimeoutMs: timeoutMs,
++        attemptHandle,
+       }),
+       deadlinePromise,
+     ])
+     return { outcome, ceilingFired, ceilingLanded, ceilingFingerprint }
+   } finally {
++ // [2.2.0][T4/O-3b] Closing means logging off the handle: closed attempts must not be resurrected by extendDeadline.
++    attemptHandle.settled = true
++    if (record.attemptHandles) delete record.attemptHandles[String(subtask.id)]
+     if (timer) {
+       clearTimeout(timer)
+       timer = null
+@@ -1592,7 +2106,10 @@ async function runSubtaskAttempt(
+  *    skipped and the row is marked `artifactConflict` instead of overwriting it.
+  */
+ async function runSubtask(ctx: any, record: any, stage: any, subtask: any, options: any) {
+-  const childTimeoutMs = normaliseChildTimeout(options.childTimeoutMs)
++ // [2.2.0][T4/O-3b] This execution time limit = flexible duration negotiation consumption sequence (see resolveSubtaskTimeoutMs):
++ // ① subtask.timeoutMs explicit value → ② deriveSubtaskTimeoutMs(estimateMinutes) derived →
++ // ③ The default falls back to CHILD_TIMEOUT_MS; the upper limit of explicitly injected childTimeoutMs is min.
++  const childTimeoutMs = resolveSubtaskTimeoutMs(subtask, options.childTimeoutMs)
+   const first = await runSubtaskAttempt(ctx, record, stage, subtask, options, childTimeoutMs)
+   if (!first.ceilingFired) return first.outcome
+ 
+@@ -1600,7 +2117,7 @@ async function runSubtask(ctx: any, record: any, stage: any, subtask: any, optio
+   const now = Date.now()
+   const deadline = Number.isFinite(options.deadline) ? Number(options.deadline) : now + childTimeoutMs
+   const remaining = deadline - now
+- const message = `subtask ${subtask.id} reaches the execution limit (${childTimeoutMs}ms)`
++ const message = `subtask ${subtask.id} reached the upper limit of negotiation execution (${childTimeoutMs}ms)`
+   /*
+    * [1.8.6] A parent abort outranks a retry: the round is being stopped on
+    * purpose, and a second child would only be aborted on arrival.
+@@ -1654,7 +2171,7 @@ async function runSubtask(ctx: any, record: any, stage: any, subtask: any, optio
+   const second = await runSubtaskAttempt(ctx, record, stage, subtask, {
+     ...options,
+     attemptOffset: 2,
+- priorFailure: { attempt: 1, code: 'CHILD_TIMEOUT', message: `${message}, forced to end` },
++ priorFailure: { attempt: 1, code: 'CHILD_TIMEOUT', message: `${message}, settled according to safety margin (pending decision)` },
+   }, retryTimeoutMs)
+   return second.outcome
+ }
+@@ -1739,6 +2256,21 @@ export function modelStatusLines(statuses: any) {
+       status: handoff.status,
+     })),
+     reportedAt: item.reportedAt ?? null,
++    /*
++ * [2.2.0][T4/O-3b][O-2.4] The flexible duration negotiation field enters the model readable surface (pure display):
++ * Negotiation deadline deadlineAt, try starting point startedAt, remaining negotiation time, early warning marker timeWarning,
++ * Pending Adjudication marker pendingAdjudication and time chain audit timeJournal. acceptanceContract
++ * tests/time-estimate-negotiation.test.ts C3 reads directly from statusTool output
++ * deadlineAt/startedAt (field name/unit according to the original text of the contract).
++     */
++    startedAt: item.startedAt ?? null,
++    deadlineAt: item.deadlineAt ?? null,
++    deadlineRemainingMs: Number.isFinite(Number(item.deadlineAt))
++      ? Math.max(0, Number(item.deadlineAt) - Date.now())
++      : null,
++    timeWarning: item.timeWarning ?? null,
++    timeJournal: Array.isArray(item.timeJournal) ? item.timeJournal.slice(-10) : [],
++    pendingAdjudication: item.pendingAdjudication === true,
+   }))
+ }
+ 
+@@ -2618,6 +3150,20 @@ export function reconstructFromSession(session: any, targetPlanId?: string) {
+         const snap = snapshots.get(result.planId)
+         if (snap) {
+           snap.statuses = applyResultStatuses(snap.statuses, result)
++          /*
++ * [2.2.0][T4/O-3b][E] Rebuild whitelist (E item, runtime side): applyResultStatuses
++ * (src/plan.ts, T3 territory) Field-by-field reconstruction does not include new fields for flexible duration negotiation, which will
++ * deadlineAt/timeNotice/timeWarning/timeJournal/pending marker washed; result message
++ * The whole package transparent transmission line object (the field is on entry), fixed with the same name as T3b plan.ts:2966-2971
++ * Caliber complement direct write playback.
++           */
++          for (const entry of (Array.isArray(result.statuses) ? result.statuses : [])) {
++            const rebuiltRow = snap.statuses.find((item: any) => item?.subtaskId === entry?.subtaskId)
++            if (!rebuiltRow || !isRecord(entry)) continue
++            for (const field of ['deadlineAt', 'timeNotice', 'timeWarning', 'timeJournal', 'pendingAdjudication']) {
++              if (entry[field] !== undefined) rebuiltRow[field] = entry[field]
++            }
++          }
+           // Resume bookkeeping must survive a page refresh, otherwise the budget
+           // silently resets and a never-succeeding subtask can loop forever.
+           snap.resumeCount = Number(result.resumeCount ?? snap.resumeCount) || 0
+@@ -2668,8 +3214,41 @@ export function reconstructFromSession(session: any, targetPlanId?: string) {
+               missingArtifacts: update.missingArtifacts,
+               handoffs: update.handoffs,
+               revision: Number.isInteger(update.revision) ? update.revision : undefined,
++ // [2.2.0][T4/O-3b][E] Playback whitelist (T3b TODO#2): O-3b/O-2c file retention field
++ // update record playback; timeoutMs has applyStatus branch, just use patch.
++              timeoutMs: update.timeoutMs,
+               updatedBy: 'agent',
+             })
++            /*
++ * [2.2.0][T4/O-3b][E] Flexible duration negotiation new field playback (item E, runtime.ts 2931 area).
++             *
++ * deadlineAt/timeNotice/timeWarning/timeJournal/pendingmarker in applyStatus
++ * (src/plan.ts, T3 territory) without routingbranch, patch will be silently discarded; press T3b
++ * plan.ts:2966-2971 The repair caliber with the same name is written directly in the reconstruction line here. extendMs uses cumulative semantics
++ * (Same as online extendDeadline: deadlineAt += extendMs and append timeJournal),
++ * Only synthesized when the record does not come with a timeJournal to prevent the same journal from being played back twice.
++             */
++            const replayRow = snap.statuses.find((item: any) => item?.subtaskId === update.subtaskId)
++            if (replayRow) {
++              for (const field of ['deadlineAt', 'timeNotice', 'timeWarning', 'timeJournal', 'pendingAdjudication']) {
++                if (update[field] !== undefined) replayRow[field] = update[field]
++              }
++              const replayExtend = Number(update.extendMs)
++              if (update.timeJournal === undefined && Number.isFinite(replayExtend) && replayExtend > 0
++                && Number.isFinite(Number(replayRow.deadlineAt))) {
++                replayRow.deadlineAt = Number(replayRow.deadlineAt) + Math.floor(replayExtend)
++                replayRow.timeJournal = [
++                  ...(Array.isArray(replayRow.timeJournal) ? replayRow.timeJournal : []),
++                  {
++                    at: Date.now(),
++                    action: 'extend',
++                    extendMs: Math.floor(replayExtend),
++                    by: 'agent',
++                    reason: truncate(String(update.reason ?? ''), 300),
++                  },
++                ].slice(-20)
++              }
++            }
+             appliedUpdates.set(updateKey(update.planId, update.subtaskId), {
+               seq: Number(event.seq ?? 0),
+               status: String(update.status ?? ''),
+@@ -3133,7 +3726,8 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+     record.dispatchPromise = dispatchPlan(ctx, record, {
+       ...roundOptions,
+       signal: controller.signal,
+-      childTimeoutMs: limits.childTimeoutMs,
++ // [2.2.0][T4/O-3b] Pass the original configuration value: negotiation derivation takes effect when configuration=undefined, explicit configuration=resolveSubtaskTimeoutMs.
++      childTimeoutMs: options.childTimeoutMs,
+       idleTimeoutMs: limits.idleTimeoutMs,
+       totalTimeoutMs: limits.totalTimeoutMs,
+       maxResumes: limits.maxResumes,
+@@ -3949,7 +4543,8 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+         record.dispatchPromise = dispatchPlan(ctx, record, {
+           ...base,
+           signal: controller.signal,
+-          childTimeoutMs: limits.childTimeoutMs,
++ // [2.2.0][T4/O-3b] Pass the original configuration value: negotiation derivation takes effect when configuration=undefined, explicit configuration=resolveSubtaskTimeoutMs.
++          childTimeoutMs: options.childTimeoutMs,
+           idleTimeoutMs: limits.idleTimeoutMs,
+           totalTimeoutMs: limits.totalTimeoutMs,
+           maxResumes: limits.maxResumes,
+@@ -5037,7 +5632,8 @@ export function createWorkplanRuntime(ctx: any, options: WorkplanRuntimeOptions
+     record.dispatchPromise = dispatchPlan(ctx, record, {
+       ...roundOptions,
+       signal: dispatchController.signal,
+-      childTimeoutMs: limits.childTimeoutMs,
++ // [2.2.0][T4/O-3b] Pass the original configuration value: negotiation derivation takes effect when configuration=undefined, explicit configuration=resolveSubtaskTimeoutMs.
++      childTimeoutMs: options.childTimeoutMs,
+       idleTimeoutMs: limits.idleTimeoutMs,
+       totalTimeoutMs: limits.totalTimeoutMs,
+       maxResumes: limits.maxResumes,
