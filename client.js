@@ -757,6 +757,9 @@ function primaryActionOf(detail) {
         case 'blocked':
             return { label: LOCALE.zh.retryStep ?? 'Retry failed steps', action: 'resume', tone: 'primary', help: 'Only retry failed steps; completed work is not rerun.' };
         case 'awaiting-confirm':
+            if (detail.pendingQuestions.length > 0) {
+                return { label: 'Use recommended defaults', action: 'use_defaults', tone: 'primary', help: 'Continue with the recommended answers for these questions; you can still edit the plan later.' };
+            }
             return { label: LOCALE.zh.copyQuestion ?? 'Copy question', action: 'copy', tone: 'primary', help: 'Copy the question below, switch back to the conversation, and answer it.' };
         case 'done':
             return { label: LOCALE.zh.viewResults ?? 'View results', action: 'results', tone: 'neutral', help: 'View the finished results and check evidence.' };
@@ -1171,6 +1174,8 @@ function TaskTitle(props) {
         : null);
 }
 function primaryButtonIcon(action) {
+    if (action === 'use_defaults')
+        return 'spark';
     if (action === 'copy')
         return 'copy';
     if (action === 'reject')
@@ -1243,7 +1248,7 @@ function HeroCard(props) {
         : null, answers.length > 0
         ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Confirmed scope (these are what will be executed)'), answers.map((item, index) => h('div', { key: index, className: 'wp-confirmed-item' }, `${item.question} → ${item.answer}`)))
         : null, h(ProgressBlock, { counts, percent }), h('div', { className: 'wp-hero-grid' }, h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('nowDoing')), h('p', { className: 'wp-cell-text' }, nowDoingText(detail, running))), h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('needYou')), h('p', { className: 'wp-cell-text' }, needYouText(detail)))), pendingQuestions.length > 0
-        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Needs your answer'), h('ul', { className: 'wp-questions' }, pendingQuestions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, 'Switch back to the conversation and answer; the plan continues automatically after you do.'))
+        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Needs your answer'), h('ul', { className: 'wp-questions' }, pendingQuestions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, 'Answer these in the conversation, or use the recommended defaults to continue right away.'))
         : null, detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled'
         ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Its conversation window is closed'), h('p', { className: 'wp-callout-text' }, 'The chat session this plan belongs to is offline, so its status will no longer update automatically. You can click "Archive" to clear it right away, or go back to the original conversation to continue.'))
         : null, detail.reconciledByHost === true && detail.state === 'done'
@@ -1372,7 +1377,7 @@ function ResultsSection(props) {
             ? h('div', { className: 'wp-result-summary' }, 'This plan has no standalone artifact files; each step\'s check results are below.')
             : null, summaries.length > 0
         ? h('div', { className: 'wp-result-list' }, summaries.map((item, index) => h('div', { key: index, className: 'wp-result-item' }, h('div', { className: 'wp-result-title' }, item.title), h('div', { className: 'wp-result-summary' }, item.summary), item.missing ? h('div', { className: 'wp-result-missing' }, 'A declared final file is not in the artifact list and may not have been generated.') : null, h(ResultEvidence, { node: item.node }))))
-        : null, h('div', { className: 'wp-result-end' }, h('span', null, `That is the complete result: ${artifacts.length} files · ${summaries.length} steps; the execution process and technical details follow`), props.onBack ? h(Button, { variant: 'outline', icon: 'back', onClick: props.onBack }, props.backLabel ?? 'Back to details') : null));
+        : null, h('div', { className: 'wp-result-end' }, h('span', null, `That is the complete result: ${artifacts.length} files · ${summaries.length} steps. Use the Steps and Details tabs to inspect the execution.`), props.onBack ? h(Button, { variant: 'outline', icon: 'back', onClick: props.onBack }, props.backLabel ?? 'Back to details') : null));
 }
 function StepsSection(props) {
     const groups = groupNodes(props.detail.nodes);
@@ -1481,7 +1486,7 @@ function ArtifactDialog(props) {
             : h('pre', { className: 'wp-artifact-pre' }, state.text || '(The file is empty)'), state.truncated ? h('div', { className: 'wp-artifact-note' }, 'The file is large; only the first 64KB is shown here.') : null, h('div', { className: 'wp-modal-actions' }, state.loading || state.error ? null : h(Button, { variant: 'outline', icon: 'copy', onClick: copy }, copied ? 'Copied' : 'Copy content'), h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, 'Close'))));
 }
 function HelpDialog(props) {
-    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, 'Start with the big text at the top.'), 'It tells you whether things are done, in progress, blocked, or waiting for your answer.'), h('li', null, h('strong', null, 'Just click the biggest button.'), 'It changes with state: Start, Pause, Resume, Retry, Copy question, or View results.'), h('li', null, h('strong', null, '"You only need to" spells out what to do.'), 'When nothing is needed from you, it clearly says "nothing".'), h('li', null, h('strong', null, 'Everything else is secondary.'), 'Budget changes, replanning, and technical details are tucked into "More" and normally need no attention.'), h('li', null, h('strong', null, 'Want a different look?'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, 'Start with the big text at the top.'), 'It tells you whether things are done, in progress, blocked, or waiting for your answer.'), h('li', null, h('strong', null, 'Just click the biggest button.'), 'It changes with state: Start, Pause, Resume, Retry, Use recommended defaults, or View results.'), h('li', null, h('strong', null, 'Use the tabs to focus.'), 'Overview shows status and actions; Steps lists the work; Results holds deliverables; Details keeps budgets and logs.'), h('li', null, h('strong', null, 'Create a task from New plan.'), 'Describe what you need and choose Smart planning or a template. No need to leave this panel.'), h('li', null, h('strong', null, '"You only need to" spells out what to do.'), 'When nothing is needed from you, it clearly says "nothing".'), h('li', null, h('strong', null, 'Everything else is secondary.'), 'Budget changes, replanning, and technical details are tucked into "More" and normally need no attention.'), h('li', null, h('strong', null, 'Want a different look?'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
 }
 function PromptDialog(props) {
     const React = ReactImpl;
@@ -1558,6 +1563,71 @@ function Toast(props) {
         role: props.toast.kind === 'err' ? 'alert' : 'status',
         'aria-live': props.toast.kind === 'err' ? 'assertive' : 'polite',
     }, props.toast.text);
+}
+function TabBar(props) {
+    return h('div', { className: 'wp-tabs', role: 'tablist', 'aria-label': props.ariaLabel }, props.items.map((item) => h('button', {
+        key: item.id,
+        type: 'button',
+        role: 'tab',
+        'aria-selected': props.active === item.id ? 'true' : 'false',
+        className: 'wp-tab' + (props.active === item.id ? ' is-active' : ''),
+        onClick: () => props.onChange(item.id),
+    }, h('span', { className: 'wp-tab-label' }, item.label), item.count !== undefined ? h('span', { className: 'wp-tab-count' }, String(item.count)) : null)));
+}
+function NewPlanDialog(props) {
+    const React = ReactImpl;
+    const [tab, setTab] = React.useState(props.initialTab || 'task');
+    const [task, setTask] = React.useState(props.initialTask ?? '');
+    const [templateId, setTemplateId] = React.useState('');
+    const [error, setError] = React.useState('');
+    const [creating, setCreating] = React.useState(false);
+    const tabs = [
+        { id: 'task', label: 'Describe' },
+        { id: 'template', label: 'Template' },
+    ];
+    const submit = async () => {
+        const clean = task.trim();
+        if (!clean) {
+            setTab('task');
+            setError('Please describe the task first.');
+            return;
+        }
+        setError('');
+        setCreating(true);
+        try {
+            const ok = await props.onCreate(clean, templateId || undefined);
+            if (ok)
+                props.onClose();
+            else
+                setError('Could not create the plan. Check the message above and try again.');
+        }
+        catch (caught) {
+            setError(caught instanceof Error ? caught.message : String(caught));
+        }
+        finally {
+            setCreating(false);
+        }
+    };
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: () => { if (!creating)
+            props.onClose(); } }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '620px' } }, h('h2', { className: 'wp-modal-title' }, 'New workplan'), h(TabBar, { items: tabs, active: tab, onChange: (id) => { setTab(id); setError(''); }, ariaLabel: 'New workplan sections' }), tab === 'task'
+        ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Describe what should be done. The planner will turn it into steps you can review.'), h('textarea', {
+            rows: 6,
+            value: task,
+            autoFocus: true,
+            placeholder: 'Example: Research three sources on ... and write a short report with citations.',
+            style: { width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '14px', border: '1px solid var(--wp-border-strong)', background: 'var(--wp-surface)', color: 'var(--wp-text)', font: 'inherit', lineHeight: 1.5, resize: 'vertical' },
+            onChange: (event) => setTask(event.target.value),
+        }), error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null)
+        : h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Let the planner decide, or start from a ready-made plan structure.'), h('button', {
+            type: 'button',
+            className: 'wp-choice' + (templateId === '' ? ' is-selected' : ''),
+            onClick: () => setTemplateId(''),
+        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === '' ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, 'Smart planning (default)'), h('span', { className: 'wp-choice-desc' }, 'The planner chooses the steps based on your task.'))), props.templates.map((template) => h('button', {
+            key: template.id,
+            type: 'button',
+            className: 'wp-choice' + (templateId === template.id ? ' is-selected' : ''),
+            onClick: () => setTemplateId(template.id),
+        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === template.id ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, template.name + ' (' + template.id + ')'), h('span', { className: 'wp-choice-desc' }, template.description), h('span', { className: 'wp-choice-meta' }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'))))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', disabled: creating, onClick: props.onClose }, 'Cancel'), h(Button, { variant: 'primary', busy: creating, disabled: creating, onClick: () => { void submit(); } }, creating ? 'Creating...' : 'Create plan'))));
 }
 function EditPlanDialog(props) {
     const React = ReactImpl;
@@ -1795,8 +1865,8 @@ function EditPlanDialog(props) {
             return;
         setSaving(true);
         try {
-            await props.onCreateFromTemplate(task.trim(), templateId);
-            props.onClose();
+            if (await props.onCreateFromTemplate(task.trim(), templateId))
+                props.onClose();
         }
         catch (caught) {
             setError(caught instanceof Error ? caught.message : String(caught));
@@ -1864,7 +1934,12 @@ function EditPlanDialog(props) {
     const feedbackTab = h('div', { style: fieldStyle }, props.detail.parentPlanId ? h('div', null, 'Parent plan: ' + props.detail.parentPlanId) : null, props.detail.feedback.length === 0
         ? h('div', null, 'No iteration feedback yet')
         : props.detail.feedback.map((item, index) => h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } }, h('div', null, formatClock(item.at) + (item.source ? ' · ' + item.source : '')), h('div', null, item.text))));
-    const dialog = h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '860px', width: '92vw', maxHeight: '86vh', overflow: 'auto' } }, h('h2', { className: 'wp-modal-title' }, props.t('editPlan') + ' · ' + props.detail.planId), h('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' } }, tabs.map((item) => h(Button, { key: item.id, variant: tab === item.id ? 'primary' : 'outline', onClick: () => { setTab(item.id); setError(''); } }, item.label))), tab === 'edit'
+    const dialog = h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '860px', width: '92vw', maxHeight: '86vh', overflow: 'auto' } }, h('h2', { className: 'wp-modal-title' }, props.t('editPlan') + ' · ' + props.detail.planId), h(TabBar, {
+        items: tabs.map((item) => ({ id: item.id, label: item.label })),
+        active: tab,
+        onChange: (id) => { setTab(id); setError(''); },
+        ariaLabel: 'Plan edit sections',
+    }), tab === 'edit'
         ? editTab
         : tab === 'templates'
             ? templatesTab
@@ -1902,6 +1977,8 @@ function Dashboard(props) {
     const [templates, setTemplates] = React.useState([]);
     const [editOpen, setEditOpen] = React.useState(false);
     const [editTab, setEditTab] = React.useState('edit');
+    const [newPlanRequest, setNewPlanRequest] = React.useState(null);
+    const [planTab, setPlanTab] = React.useState('overview');
     const [promptRequest, setPromptRequest] = React.useState(null);
     const [selected, setSelected] = React.useState(null);
     const [detail, setDetail] = React.useState(null);
@@ -2022,6 +2099,7 @@ function Dashboard(props) {
         if (planId === selected)
             return;
         setSelected(planId);
+        setPlanTab('overview');
         setDetail(null);
         setDetailError(null);
     };
@@ -2033,7 +2111,8 @@ function Dashboard(props) {
             return;
         }
         if (action === 'results') {
-            setMobileView('results');
+            setPlanTab('results');
+            setMobileView('detail');
             return;
         }
         setBusy(true);
@@ -2124,7 +2203,7 @@ function Dashboard(props) {
     const createPlan = async (task, templateId) => {
         const text = task.trim();
         if (!text)
-            return;
+            return false;
         const sessionId = rows.find((row) => row.sessionId && row.sessionOnline !== false)?.sessionId ?? '';
         setBusy(true);
         try {
@@ -2139,12 +2218,15 @@ function Dashboard(props) {
             await loadList();
             if (planId) {
                 setSelected(planId);
+                setPlanTab('overview');
                 setMobileView('detail');
                 await loadDetail(planId);
             }
+            return Boolean(planId);
         }
         catch (caught) {
             showToast('err', caught instanceof Error && caught.message ? caught.message : props.t('actionFail'));
+            return false;
         }
         finally {
             setBusy(false);
@@ -2196,6 +2278,16 @@ function Dashboard(props) {
         }
     };
     const visibleDetail = detail;
+    const resultArtifactCount = visibleDetail ? visibleDetail.nodes.reduce((total, node) => total + (node.report?.artifacts?.length ?? 0), 0) : 0;
+    const detailTabs = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'steps', label: 'Steps', count: visibleDetail ? countsOf(visibleDetail.nodes).total : 0 },
+        { id: 'results', label: 'Results', count: resultArtifactCount },
+        { id: 'details', label: 'Details' },
+    ];
+    const detailPrimary = visibleDetail ? primaryActionOf(visibleDetail) : null;
+    const headerPrimary = detailPrimary && !(planTab === 'results' && detailPrimary.action === 'results') ? detailPrimary : null;
+    const hasResultContent = Boolean(visibleDetail && (visibleDetail.state === 'done' || resultArtifactCount > 0 || visibleDetail.nodes.some((node) => node.state === 'done' && Boolean(node.report || node.deliverable))));
     const showList = mobileView === 'list';
     const showDetail = mobileView === 'detail';
     const showResults = mobileView === 'results';
@@ -2220,27 +2312,11 @@ function Dashboard(props) {
             setEditOpen(true);
         },
     }, h('span', { className: 'wp-btn-label' }, props.t('editPlan'))), h(Button, {
-        variant: 'ghost',
-        icon: 'list',
-        className: 'wp-templates-btn',
-        disabled: busy || !detail,
-        onClick: () => {
-            setEditTab('templates');
-            setEditOpen(true);
-        },
-    }, h('span', { className: 'wp-btn-label' }, props.t('templatesTab'))), h(Button, {
-        variant: 'outline',
-        icon: 'list',
+        variant: 'primary',
+        icon: 'spark',
         className: 'wp-new-btn',
         disabled: busy,
-        onClick: () => setPromptRequest({
-            kind: 'new',
-            title: 'New workplan',
-            body: 'What should the plan do?',
-            placeholder: 'Describe the task',
-            required: true,
-            submitLabel: 'Create plan',
-        }),
+        onClick: () => setNewPlanRequest({}),
     }, h('span', { className: 'wp-btn-label' }, props.t('newPlan'))), h(Button, {
         variant: 'outline',
         icon: 'refresh',
@@ -2250,10 +2326,10 @@ function Dashboard(props) {
             if (selected)
                 void loadDetail(selected);
         },
-    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, 'Want to send a new task?'), h('span', null, 'Go back to the input box at the bottom of the conversation to send it; this page only shows progress and results.')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, 'Back to conversation') : null), suggestions.length > 0
+    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, 'Start a new task'), h('span', null, 'Use New plan above, or describe a multi-step task in the conversation. This panel tracks progress and results.')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, 'Back to conversation') : null), suggestions.length > 0
         ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), props.t('suggestionTitle')), h('p', { className: 'wp-callout-text' }, suggestions[0]?.task ?? ''), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', disabled: busy, onClick: () => { const first = suggestions[0]; if (first) {
                 setSuggestions([]);
-                void createPlan(first.task);
+                setNewPlanRequest({ initialTask: first.task });
             } } }, props.t('suggestionCreate')), h(Button, { variant: 'ghost', onClick: () => setSuggestions([]) }, props.t('suggestionDismiss'))))
         : null, listError && rows.length > 0
         ? h('div', { className: 'wp-stale', role: 'alert' }, `${props.t('failedBody')} (${lastFetched ? `last ${formatClock(lastFetched)}` : 'never succeeded'})`)
@@ -2280,28 +2356,48 @@ function Dashboard(props) {
                             onBack: () => setMobileView('detail'),
                             backLabel: 'Back to details',
                         }))
-                        : h('div', null, h(HeroCard, {
-                            detail: visibleDetail,
-                            t: props.t,
-                            onAction: requestAction,
-                            onCancel: () => setConfirming(true),
-                            onReplan: () => setReplanning(true),
-                            onBudget: () => setBudgetOpen(true),
-                            onShowTech: () => setTechOpen(true),
-                            onRefresh: () => { void loadList(); if (selected)
-                                void loadDetail(selected); },
-                            onToggleChecklist: toggleChecklist,
-                            busy,
-                        }), techOpen ? h(TechDetails, { detail: visibleDetail, t: props.t, open: true }) : null, visibleDetail.state === 'done' || visibleDetail.nodes.some((node) => (node.report?.artifacts ?? []).length > 0)
-                            ? h(ResultsSection, {
+                        : h('div', null, planTab !== 'overview' && visibleDetail
+                            ? h('div', { className: 'wp-plan-head' }, h('div', { className: 'wp-plan-head-main' }, h('span', { className: 'wp-plan-head-title' }, shortTask(visibleDetail.task)), h(StatePill, { state: visibleDetail.state })), headerPrimary
+                                ? h(Button, {
+                                    variant: 'primary',
+                                    icon: primaryButtonIcon(headerPrimary.action),
+                                    className: 'wp-plan-head-action',
+                                    busy,
+                                    disabled: busy,
+                                    onClick: () => requestAction(headerPrimary.action),
+                                }, headerPrimary.label)
+                                : null)
+                            : null, h(TabBar, {
+                            items: detailTabs,
+                            active: planTab,
+                            onChange: (id) => setPlanTab(id),
+                            ariaLabel: 'Plan sections',
+                        }), detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, planTab === 'overview'
+                            ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(HeroCard, {
                                 detail: visibleDetail,
                                 t: props.t,
-                                onCopy: (text) => { void copyText(text, 'Path copied'); },
-                                onOpenArtifact: (path) => setArtifactPath(path),
-                                onBack: () => setMobileView('results'),
-                                backLabel: 'View all results',
-                            })
-                            : null, detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, h(StepsSection, { detail: visibleDetail, t: props.t }), h(UsageDetails, { detail: visibleDetail, t: props.t, onBudget: () => setBudgetOpen(true) }), h(ActivityDetails, { detail: visibleDetail, t: props.t }), h(TechDetails, { detail: visibleDetail, t: props.t }), h('div', { className: 'wp-footer' }, `${props.t('refreshHint')} · ${lastFetched ? `Last updated ${formatClock(lastFetched)}` : ''}`)))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
+                                onAction: requestAction,
+                                onCancel: () => setConfirming(true),
+                                onReplan: () => setReplanning(true),
+                                onBudget: () => setBudgetOpen(true),
+                                onShowTech: () => { setTechOpen(true); setPlanTab('details'); },
+                                onRefresh: () => { void loadList(); if (selected)
+                                    void loadDetail(selected); },
+                                onToggleChecklist: toggleChecklist,
+                                busy,
+                            }))
+                            : planTab === 'steps'
+                                ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(StepsSection, { detail: visibleDetail, t: props.t }))
+                                : planTab === 'results'
+                                    ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, hasResultContent
+                                        ? h(ResultsSection, {
+                                            detail: visibleDetail,
+                                            t: props.t,
+                                            onCopy: (text) => { void copyText(text, 'Path copied'); },
+                                            onOpenArtifact: (path) => setArtifactPath(path),
+                                        })
+                                        : h('div', { className: 'wp-callout' }, h('div', { className: 'wp-callout-title' }, 'No results yet'), h('p', { className: 'wp-callout-text' }, 'Completed steps and artifact files will appear here.')))
+                                    : h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(UsageDetails, { detail: visibleDetail, t: props.t, onBudget: () => setBudgetOpen(true) }), h(ActivityDetails, { detail: visibleDetail, t: props.t }), h(TechDetails, { detail: visibleDetail, t: props.t, open: techOpen })), h('div', { className: 'wp-footer' }, props.t('refreshHint') + ' · ' + (lastFetched ? 'Last updated ' + formatClock(lastFetched) : ''))))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
         ? h('div', { className: 'wp-bottom-bar' }, bottomPrimary
             ? h(Button, {
                 variant: 'primary',
@@ -2328,6 +2424,13 @@ function Dashboard(props) {
             onSaveAndResume: (value) => { void saveBudget(value, true); },
             onClose: () => setBudgetOpen(false),
         })
+        : null, newPlanRequest
+        ? h(NewPlanDialog, {
+            templates,
+            ...(newPlanRequest.initialTask ? { initialTask: newPlanRequest.initialTask } : {}),
+            onClose: () => setNewPlanRequest(null),
+            onCreate: (task, templateId) => createPlan(task, templateId),
+        })
         : null, editOpen && detail
         ? h(EditPlanDialog, {
             t: props.t,
@@ -2351,9 +2454,7 @@ function Dashboard(props) {
             onSubmit: (value) => {
                 const kind = promptRequest.kind;
                 setPromptRequest(null);
-                if (kind === 'new')
-                    void createPlan(value);
-                else if (kind === 'reject')
+                if (kind === 'reject')
                     void perform('reject', undefined, undefined, value);
                 else if (kind === 'iterate')
                     void perform('iterate', undefined, undefined, value);
@@ -2766,6 +2867,31 @@ body[data-ds-dark-theme] .wp-sidebar-icon.is-plain { background: var(--dsw-alias
 @keyframes wp-twinkle { 0%, 100% { opacity: .42; transform: scale(.94); } 50% { opacity: .82; transform: scale(1.04); } }
 @keyframes wp-stripes { to { background-position: 20px 0; } }
 @keyframes wp-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.wp-tabs { display: flex; align-items: center; gap: 4px; margin: 0 0 14px; padding: 4px; border: 1px solid var(--wp-border); border-radius: 16px; background: var(--wp-surface-2); flex-wrap: nowrap; overflow-x: auto; }
+.wp-tab { appearance: none; flex: none; border: 1px solid transparent; background: transparent; color: var(--wp-text-2); font: inherit; font-size: 13px; font-weight: 700; line-height: 1.2; padding: 8px 12px; border-radius: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; white-space: nowrap; }
+.wp-tab:hover { color: var(--wp-text); background: var(--wp-surface); }
+.wp-tab:focus-visible, .wp-choice:focus-visible { outline: 2px solid var(--wp-accent); outline-offset: 2px; }
+.wp-tab.is-active { color: var(--wp-text); background: var(--wp-surface); border-color: var(--wp-border-strong); box-shadow: var(--wp-shadow-soft); }
+.wp-tab-label { white-space: nowrap; }
+.wp-tab-count { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--wp-accent-weak); color: var(--wp-text-2); font-size: 11px; font-weight: 700; text-align: center; }
+.wp-tab.is-active .wp-tab-count { background: var(--wp-accent); color: var(--wp-on-primary); }
+.wp-tab-panel { min-width: 0; }
+.wp-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; }
+.wp-plan-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.wp-plan-head-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 800; color: var(--wp-text); }
+.wp-plan-head-action { flex: none; }
+.wp-choice { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; margin: 0 0 8px; padding: 12px 13px; border: 1px solid var(--wp-border); border-radius: 16px; background: var(--wp-surface); color: var(--wp-text); font: inherit; cursor: pointer; }
+.wp-choice:hover { border-color: var(--wp-border-strong); box-shadow: var(--wp-shadow-soft); }
+.wp-choice.is-selected { border-color: var(--wp-accent); box-shadow: 0 0 0 2px var(--wp-accent-weak); }
+.wp-choice-radio { flex: none; width: 18px; color: var(--wp-accent); font-size: 16px; line-height: 1.2; text-align: center; }
+.wp-choice-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.wp-choice-title { font-size: 14px; font-weight: 750; }
+.wp-choice-desc { font-size: 12.5px; line-height: 1.45; color: var(--wp-text-2); }
+.wp-choice-meta { font-size: 11.5px; color: var(--wp-text-3); }
+@media (max-width: 760px) {
+  .wp-plan-head-action { display: none; }
+  .wp-tab { min-height: 42px; }
+}
 @media (max-width: 760px) {
   .wp-root { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); font-size: max(15px, var(--dsh-content-font-size, 14px)); }
   .wp-topbar { padding: 8px 0 10px; gap: 8px; }
@@ -2922,6 +3048,8 @@ window.__ModuleLoader__?.load({
                 percentOf,
                 primaryActionOf,
                 humanAction,
+                TabBar,
+                NewPlanDialog,
                 fmtRelative,
                 shortTask,
                 shouldShowDetailSkeleton,

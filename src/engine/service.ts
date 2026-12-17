@@ -1229,11 +1229,46 @@ export class WorkplanService10 {
     };
   }
 
+  async useRecommendedDefaults(input: {
+    sessionId: string;
+    planId: string;
+    agent: Agent;
+    autoRun?: boolean;
+  }): Promise<AskOutcome> {
+    const plan = this.loadPlan(input.sessionId, input.planId);
+    if (!plan) return { ok: false, started: false, answers: [], error: 'Plan not found' };
+    if (plan.state !== 'awaiting-confirm' || plan.pendingQuestions.length === 0) {
+      return { ok: false, started: false, answers: [], error: 'This plan has no questions waiting for an answer' };
+    }
+    let questions = plan.clarification ?? [];
+    if (questions.length === 0) {
+      questions = plan.pendingQuestions.slice(0, 4).map((question, index) => ({
+        id: 'q' + (index + 1),
+        question,
+        options: [],
+        default: 'Do as you suggest',
+      }));
+    }
+    const answers: PlanAnswer[] = questions.map((question) => ({
+      id: question.id,
+      question: question.question,
+      answer: question.default || question.options[0] || 'Do as you suggest',
+    }));
+    return this.askClarifications({
+      sessionId: input.sessionId,
+      planId: input.planId,
+      agent: input.agent,
+      autoRun: input.autoRun ?? false,
+      presetAnswers: answers,
+    });
+  }
+
   async askClarifications(input: {
     sessionId: string;
     planId: string;
     agent: Agent;
     autoRun: boolean;
+    presetAnswers?: PlanAnswer[];
   }): Promise<AskOutcome> {
     const plan = this.loadPlan(input.sessionId, input.planId);
     if (!plan) return { ok: false, started: false, answers: [], error: 'Plan not found' };
@@ -1249,8 +1284,31 @@ export class WorkplanService10 {
     }
     if (questions.length === 0) return { ok: true, started: false, answers: [] };
 
-    const service = this.ctx.get('userQuestions');
-    const resolved = await askQuestionsOrFallback(service, input.agent, questions, 'plan');
+    let resolved:
+      | { ok: true; answers: PlanAnswer[]; usedFallback: boolean; hasCustomPivot: boolean; note?: string }
+      | { ok: false; answers: PlanAnswer[]; hasCustomPivot: boolean; error: string; note?: string };
+    if (input.presetAnswers) {
+      const byId = new Map(input.presetAnswers.map((item) => [item.id, item.answer]));
+      const preset: PlanAnswer[] = questions.map((question) => ({
+        id: question.id,
+        question: question.question,
+        answer: (byId.get(question.id) ?? '').trim(),
+      }));
+      const missing = preset.filter((item) => !item.answer);
+      if (missing.length > 0) {
+        resolved = {
+          ok: false,
+          answers: [],
+          hasCustomPivot: false,
+          error: 'Some questions were not explicitly answered; the plan remains at awaiting confirmation',
+        };
+      } else {
+        resolved = { ok: true, answers: preset, usedFallback: true, hasCustomPivot: false };
+      }
+    } else {
+      const service = this.ctx.get('userQuestions');
+      resolved = await askQuestionsOrFallback(service, input.agent, questions, 'plan');
+    }
     if (!resolved.ok) {
       if (resolved.note) plan.notes.push(resolved.note);
       this.store.save(plan);
