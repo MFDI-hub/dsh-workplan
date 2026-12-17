@@ -1091,7 +1091,7 @@ function AppearanceToggle(props) {
 }
 /* ═══════════════════════ 13. Shared status blocks ═══════════════════════ */
 function EmptyState(props) {
-    return h('div', { className: 'wp-empty' }, h('div', { className: 'wp-empty-icon' }, h(Icon, { name: 'list', size: 30 })), h('h2', { className: 'wp-empty-title' }, props.t('emptyTitle')), h('p', { className: 'wp-empty-body' }, props.t('emptyBody')), h('div', { className: 'wp-empty-hint' }, h(Icon, { name: 'spark', size: 16 }), h('span', null, props.t('emptyExample'))), h('ul', { className: 'wp-empty-steps' }, h('li', null, 'Send a complex task'), h('li', null, 'Phases and steps will appear here automatically'), h('li', null, 'You only need to answer a question when asked')));
+    return h('div', { className: 'wp-empty' }, h('div', { className: 'wp-empty-icon' }, h(Icon, { name: 'list', size: 30 })), h('h2', { className: 'wp-empty-title' }, 'No tasks yet'), h('p', { className: 'wp-empty-body' }, 'Create a task here, or start a complex task in the conversation. Its phases, progress, and results will appear here automatically.'), props.onNew ? h(Button, { variant: 'primary', icon: 'spark', onClick: props.onNew }, 'New task') : null, h('div', { className: 'wp-empty-hint' }, h(Icon, { name: 'spark', size: 16 }), h('span', null, props.t('emptyExample'))));
 }
 function LoadingSkeleton() {
     return h('div', { className: 'wp-skeleton-wrap', 'aria-busy': 'true', 'aria-label': LOADING_LABEL }, h('div', { className: 'wp-skeleton-label' }, LOADING_LABEL), h('div', { className: 'wp-skeleton wp-skeleton-hero' }), h('div', { className: 'wp-skeleton wp-skeleton-line' }), h('div', { className: 'wp-skeleton wp-skeleton-line short' }), h('div', { className: 'wp-skeleton wp-skeleton-card' }), h('div', { className: 'wp-skeleton wp-skeleton-card' }));
@@ -1127,42 +1127,77 @@ function ProgressBlock(props) {
 function PlanListItem(props) {
     const row = props.row;
     const percent = row.total > 0 ? Math.round((row.done / row.total) * 100) : 0;
+    const group = taskGroupOf(row.state);
     return h('button', {
         type: 'button',
-        className: `wp-plan-row ${props.active ? 'is-active' : ''}`,
+        className: 'wp-plan-row group-' + group + (props.active ? ' is-active' : ''),
         onClick: () => props.onSelect(row.planId),
         'aria-current': props.active ? 'page' : undefined,
     }, h('span', { className: 'wp-plan-row-top' }, h(StateDot, { state: row.state }), h('span', { className: 'wp-plan-row-state' }, stateLabel(row.state)), row.sessionOnline === false && row.state !== 'done' && row.state !== 'cancelled'
         ? h('span', { className: 'wp-tag' }, 'Offline')
-        : null, props.active ? h('span', { className: 'wp-tag wp-current' }, 'Current') : null, h('span', { className: 'wp-plan-row-time' }, fmtRelative(row.updatedAt, props.now))), h('span', { className: 'wp-plan-row-title', title: row.task }, shortTask(row.task)), h('span', { className: 'wp-plan-row-meta' }, h('span', { className: 'wp-mini-bar', 'aria-hidden': 'true' }, h('span', { className: 'wp-mini-bar-fill', style: { width: `${percent}%` } })), h('span', null, row.total > 0 ? `${row.done} / ${row.total} steps` : `${percent}%`)));
+        : null, props.active ? h('span', { className: 'wp-tag wp-current' }, 'Current') : null, h('span', { className: 'wp-plan-row-time' }, fmtRelative(row.updatedAt, props.now))), h('span', { className: 'wp-plan-row-title', title: row.task }, shortTask(row.task)), h('span', { className: 'wp-plan-row-meta' }, h('span', { className: 'wp-mini-bar', 'aria-hidden': 'true' }, h('span', { className: 'wp-mini-bar-fill', style: { width: percent + '%' } })), h('span', null, row.total > 0 ? row.done + ' / ' + row.total + ' steps' : percent + '%')));
 }
 function PlanList(props) {
-    const active = props.rows.filter((row) => row.state !== 'done' && row.state !== 'cancelled' && row.sessionOnline !== false);
-    const stale = props.rows.filter((row) => row.state !== 'done' && row.state !== 'cancelled' && row.sessionOnline === false);
-    const done = props.rows.filter((row) => row.state === 'done');
-    const ended = props.rows.filter((row) => row.state === 'cancelled');
-    const renderRows = (list) => list.map((row) => h(PlanListItem, { key: row.planId, row, active: props.selected === row.planId, onSelect: props.onSelect, t: props.t, now: props.now }));
-    return h('div', { className: 'wp-list' }, h('div', { className: 'wp-list-head' }, h('h2', { className: 'wp-list-title' }, props.t('listTitle')), h('span', { className: 'wp-list-count' }, `${props.rows.length}`)), props.rows.length === 0 ? h('div', { className: 'wp-list-empty' }, 'No plans yet') : null, active.length > 0
-        ? h('div', null, h('div', { className: 'wp-list-group' }, 'In progress'), renderRows(active))
-        : null, stale.length > 0
-        ? h('details', { className: 'wp-list-ended wp-list-stale', open: stale.some((row) => row.planId === props.selected) ? true : undefined }, h('summary', { className: 'wp-stale-summary' }, h('span', null, `${props.t('staleGroup')}（${stale.length}）`), props.onCleanupStale
-            ? h('button', {
-                type: 'button',
-                className: 'wp-stale-clean-btn',
-                onClick: (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    props.onCleanupStale?.();
-                },
-            }, props.t('cleanupStale'))
-            : null), renderRows(stale))
-        : null, done.length > 0
-        ? h('div', null, h('div', { className: 'wp-list-group' }, 'Recently completed'), renderRows(done.slice(0, 5)), done.length > 5
-            ? h('details', { className: 'wp-list-ended', open: done.slice(5).some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `Earlier completed (${done.length - 5})`), renderRows(done.slice(5)))
-            : null)
-        : null, ended.length > 0
-        ? h('details', { className: 'wp-list-ended', open: ended.some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `Ended (${ended.length})`), renderRows(ended))
-        : null);
+    const groupOrder = ['needs', 'active', 'done', 'archived'];
+    const groupLabel = {
+        needs: 'Needs you',
+        active: 'In progress',
+        done: 'Done',
+        archived: 'Archived',
+    };
+    const grouped = new Map();
+    for (const row of props.rows) {
+        const group = taskGroupOf(row.state);
+        const list = grouped.get(group) ?? [];
+        list.push(row);
+        grouped.set(group, list);
+    }
+    const offline = props.rows.filter((row) => row.sessionOnline === false && row.state !== 'done' && row.state !== 'cancelled');
+    const countLabel = props.totalRows !== props.rows.length
+        ? props.rows.length + ' / ' + props.totalRows
+        : String(props.rows.length);
+    return h('div', { className: 'wp-list' }, h('div', { className: 'wp-list-head' }, h('div', { className: 'wp-list-title-row' }, h('h2', { className: 'wp-list-title' }, 'Tasks'), h('span', { className: 'wp-list-count' }, countLabel)), h(Button, {
+        variant: 'ghost',
+        icon: 'spark',
+        className: 'wp-list-new',
+        onClick: props.onNew,
+        title: 'New task',
+        ariaLabel: 'New task',
+    }, 'New')), h('div', { className: 'wp-list-search' }, h('input', {
+        type: 'search',
+        value: props.search,
+        placeholder: 'Search tasks',
+        'aria-label': 'Search tasks',
+        onChange: (event) => props.onSearchChange(event.target.value),
+    }), props.search
+        ? h('button', {
+            type: 'button',
+            className: 'wp-list-search-clear',
+            'aria-label': 'Clear search',
+            title: 'Clear search',
+            onClick: () => props.onSearchChange(''),
+        }, h(Icon, { name: 'cancel', size: 14 }))
+        : null), offline.length > 0 && props.onCleanupStale
+        ? h('div', { className: 'wp-list-stale' }, h('span', null, String(offline.length) + ' offline'), h('button', {
+            type: 'button',
+            className: 'wp-link-btn',
+            onClick: () => props.onCleanupStale?.(),
+        }, props.t('cleanupStale')))
+        : null, props.rows.length === 0
+        ? h('div', { className: 'wp-list-empty' }, h('span', null, 'No tasks match this view.'), h('button', { type: 'button', className: 'wp-link-btn', onClick: props.onShowAll }, 'Show all tasks'))
+        : groupOrder.map((group) => {
+            const list = grouped.get(group) ?? [];
+            if (list.length === 0)
+                return null;
+            return h('div', { key: group, className: 'wp-list-group-wrap' }, h('div', { className: 'wp-list-group' }, h('span', null, groupLabel[group]), h('span', { className: 'wp-list-group-count' }, String(list.length))), list.map((row) => h(PlanListItem, {
+                key: row.planId,
+                row,
+                active: props.selected === row.planId,
+                onSelect: props.onSelect,
+                t: props.t,
+                now: props.now,
+            })));
+        }));
 }
 /* ═══════════════════════ 16. Hero card (big button + more) ═══════════════════════ */
 function TaskTitle(props) {
@@ -1313,7 +1348,7 @@ function PackageCard(props) {
     const [initialOpen] = ReactImpl.useState(props.open === true);
     const lanes = props.lanes;
     const done = lanes.filter((lane) => lane.state === 'done').length;
-    return h('details', { className: `wp-stage tone-${meta.tone}`, open: initialOpen ? true : undefined }, h('summary', { className: 'wp-stage-summary' }, h('span', { className: 'wp-stage-index' }, String(index + 1)), h('span', { className: 'wp-stage-main' }, h('span', { className: 'wp-stage-title' }, `Phase ${index + 1} · ${pkg.title || 'Untitled phase'}`), h('span', { className: 'wp-stage-meta' }, lanes.length > 0 ? `${lanes.length} small tasks that can run in parallel` : 'One step', lanes.length > 0 ? ` · ${done}/${lanes.length} done` : '')), h(StatePill, { state: pkg.state, kind: 'node' }), h('span', { className: 'wp-stage-chevron' }, h(Icon, { name: 'chevron', size: 16 }))), h('div', { className: 'wp-stage-body' }, pkg.goal ? h('p', { className: 'wp-stage-goal' }, pkg.goal.slice(0, 220)) : null, lanes.length > 0
+    return h('details', { className: `wp-stage tone-${meta.tone}`, open: initialOpen ? true : undefined }, h('summary', { className: 'wp-stage-summary' }, h('span', { className: 'wp-stage-index' }, String(index + 1)), h('span', { className: 'wp-stage-main' }, h('span', { className: 'wp-stage-title' }, pkg.title || 'Untitled task group'), h('span', { className: 'wp-stage-meta' }, lanes.length > 0 ? `${lanes.length} small tasks that can run in parallel` : 'One step', lanes.length > 0 ? ` · ${done}/${lanes.length} done` : '')), h(StatePill, { state: pkg.state, kind: 'node' }), h('span', { className: 'wp-stage-chevron' }, h(Icon, { name: 'chevron', size: 16 }))), h('div', { className: 'wp-stage-body' }, pkg.goal ? h('p', { className: 'wp-stage-goal' }, pkg.goal.slice(0, 220)) : null, lanes.length > 0
         ? h('div', { className: 'wp-lanes' }, lanes.map((lane) => h(NodeCard, { key: lane.id, node: lane, t: props.t })))
         : h(NodeCard, { node: pkg, t: props.t }), props.merge
         ? h('div', { className: 'wp-merge' }, h('div', { className: 'wp-merge-label' }, props.t('mergeTitle')), h(NodeCard, { node: props.merge, t: props.t }))
@@ -1486,7 +1521,7 @@ function ArtifactDialog(props) {
             : h('pre', { className: 'wp-artifact-pre' }, state.text || '(The file is empty)'), state.truncated ? h('div', { className: 'wp-artifact-note' }, 'The file is large; only the first 64KB is shown here.') : null, h('div', { className: 'wp-modal-actions' }, state.loading || state.error ? null : h(Button, { variant: 'outline', icon: 'copy', onClick: copy }, copied ? 'Copied' : 'Copy content'), h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, 'Close'))));
 }
 function HelpDialog(props) {
-    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, 'Start with the big text at the top.'), 'It tells you whether things are done, in progress, blocked, or waiting for your answer.'), h('li', null, h('strong', null, 'Just click the biggest button.'), 'It changes with state: Start, Pause, Resume, Retry, Use recommended defaults, or View results.'), h('li', null, h('strong', null, 'Use the tabs to focus.'), 'Overview shows status and actions; Steps lists the work; Results holds deliverables; Details keeps budgets and logs.'), h('li', null, h('strong', null, 'Create a task from New plan.'), 'Describe what you need and choose Smart planning or a template. No need to leave this panel.'), h('li', null, h('strong', null, '"You only need to" spells out what to do.'), 'When nothing is needed from you, it clearly says "nothing".'), h('li', null, h('strong', null, 'Everything else is secondary.'), 'Budget changes, replanning, and technical details are tucked into "More" and normally need no attention.'), h('li', null, h('strong', null, 'Want a different look?'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, 'Use the task state bar to find work.'), 'All, Needs you, In progress, Done, and Archived show counts; click one to filter the left task list.'), h('li', null, h('strong', null, 'Click a task in the list.'), 'Its details open on the right. Use the task search when the list grows.'), h('li', null, h('strong', null, 'Follow the lifecycle tabs.'), 'Requirements, analysis and planning, design, implementation, testing, deployment, maintenance, and review and iteration each get a simple tab. The bar above the tabs shows each phase state.'), h('li', null, h('strong', null, 'The big button changes with state.'), 'It offers the next step: start, pause, resume, retry, use recommended defaults, approve, or view results.'), h('li', null, h('strong', null, 'Create a task from New task.'), 'Describe what you need, then choose the recommended full 8-phase smart path or another path.'), h('li', null, h('strong', null, 'Everything else is secondary.'), 'Budget changes, replanning, and technical details live in More. You can also switch the look above.'), h('li', null, h('strong', null, 'Want a different look?'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
 }
 function PromptDialog(props) {
     const React = ReactImpl;
@@ -1583,7 +1618,7 @@ function NewPlanDialog(props) {
     const [creating, setCreating] = React.useState(false);
     const tabs = [
         { id: 'task', label: 'Describe' },
-        { id: 'template', label: 'Template' },
+        { id: 'template', label: 'Path' },
     ];
     const submit = async () => {
         const clean = task.trim();
@@ -1609,8 +1644,8 @@ function NewPlanDialog(props) {
         }
     };
     return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: () => { if (!creating)
-            props.onClose(); } }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '620px' } }, h('h2', { className: 'wp-modal-title' }, 'New workplan'), h(TabBar, { items: tabs, active: tab, onChange: (id) => { setTab(id); setError(''); }, ariaLabel: 'New workplan sections' }), tab === 'task'
-        ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Describe what should be done. The planner will turn it into steps you can review.'), h('textarea', {
+            props.onClose(); } }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '620px' } }, h('h2', { className: 'wp-modal-title' }, 'New task'), h(TabBar, { items: tabs, active: tab, onChange: (id) => { setTab(id); setError(''); }, ariaLabel: 'New task sections' }), tab === 'task'
+        ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Describe what should be done. After creation its phases become tabs you can review.'), h('textarea', {
             rows: 6,
             value: task,
             autoFocus: true,
@@ -1618,16 +1653,16 @@ function NewPlanDialog(props) {
             style: { width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '14px', border: '1px solid var(--wp-border-strong)', background: 'var(--wp-surface)', color: 'var(--wp-text)', font: 'inherit', lineHeight: 1.5, resize: 'vertical' },
             onChange: (event) => setTask(event.target.value),
         }), error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null)
-        : h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Let the planner decide, or start from a ready-made plan structure.'), h('button', {
+        : h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h('p', { className: 'wp-modal-body' }, 'Pick a lifecycle path. The tabs on a task follow the phases in that path.'), h('button', {
             type: 'button',
             className: 'wp-choice' + (templateId === '' ? ' is-selected' : ''),
             onClick: () => setTemplateId(''),
-        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === '' ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, 'Smart planning (default)'), h('span', { className: 'wp-choice-desc' }, 'The planner chooses the steps based on your task.'))), props.templates.map((template) => h('button', {
+        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === '' ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, 'Smart planning (recommended)'), h('span', { className: 'wp-choice-desc' }, 'The planner builds a task with the full 8-phase lifecycle.'), h('span', { className: 'wp-choice-meta' }, '8 phases · Requirements through Review & iteration'))), props.templates.map((template) => h('button', {
             key: template.id,
             type: 'button',
             className: 'wp-choice' + (templateId === template.id ? ' is-selected' : ''),
             onClick: () => setTemplateId(template.id),
-        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === template.id ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, template.name + ' (' + template.id + ')'), h('span', { className: 'wp-choice-desc' }, template.description), h('span', { className: 'wp-choice-meta' }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'))))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', disabled: creating, onClick: props.onClose }, 'Cancel'), h(Button, { variant: 'primary', busy: creating, disabled: creating, onClick: () => { void submit(); } }, creating ? 'Creating...' : 'Create plan'))));
+        }, h('span', { className: 'wp-choice-radio', 'aria-hidden': 'true' }, templateId === template.id ? '●' : '○'), h('span', { className: 'wp-choice-main' }, h('span', { className: 'wp-choice-title' }, template.name + ' (' + template.id + ')'), h('span', { className: 'wp-choice-desc' }, template.description), h('span', { className: 'wp-choice-meta' }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'))))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', disabled: creating, onClick: props.onClose }, 'Cancel'), h(Button, { variant: 'primary', busy: creating, disabled: creating, onClick: () => { void submit(); } }, creating ? 'Creating...' : 'Create task'))));
 }
 function EditPlanDialog(props) {
     const React = ReactImpl;
@@ -1925,7 +1960,7 @@ function EditPlanDialog(props) {
     })), error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null, h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onClose }, props.t('close')), h(Button, { variant: 'primary', busy: saving || props.busy, disabled: saving || props.busy || !editable, onClick: () => { void handleSave(); } }, props.t('save'))));
     const templatesTab = h('div', { style: fieldStyle }, props.templates.length === 0
         ? h('div', null, 'No templates')
-        : props.templates.map((template) => h('div', { key: template.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '10px', marginBottom: '8px' } }, h('strong', null, template.name + ' (' + template.id + ')'), h('div', { style: { opacity: 0.75 } }, template.description), h('div', { style: { opacity: 0.65, marginBottom: '6px' } }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'), h(Button, { variant: 'outline', disabled: saving, onClick: () => setPromptRequest({ kind: 'create', templateId: template.id, templateName: template.name }) }, props.t('createFromTemplate')))), h('div', { style: fieldStyle }, h(Button, { variant: 'primary', disabled: saving, onClick: () => setPromptRequest({ kind: 'save' }) }, props.t('saveAsTemplate'))));
+        : props.templates.map((template) => h('div', { key: template.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '10px', marginBottom: '8px' } }, h('strong', null, template.name + ' (' + template.id + ')'), h('div', { style: { opacity: 0.75 } }, template.description), h('div', { style: { opacity: 0.65, marginBottom: '6px' } }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'))), h('div', { style: fieldStyle }, h(Button, { variant: 'primary', disabled: saving, onClick: () => setPromptRequest({ kind: 'save' }) }, props.t('saveAsTemplate'))));
     const changesTab = h('div', { style: fieldStyle }, props.detail.changeLog.length === 0
         ? h('div', null, 'No changes yet')
         : props.detail.changeLog.slice().reverse().map((entry, index) => h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } }, h('div', null, 'r' + entry.revision + ' · ' + entry.actor + ' · ' + entry.summary), Array.isArray(entry.changes) && entry.changes.length > 0
@@ -1967,7 +2002,449 @@ function EditPlanDialog(props) {
         },
     }));
 }
-/* ═══════════════════════ 21. Main container ═══════════════════════ */
+const TASK_GROUPS = [
+    { id: 'all', label: 'All' },
+    { id: 'needs', label: 'Needs you' },
+    { id: 'active', label: 'In progress' },
+    { id: 'done', label: 'Done' },
+    { id: 'archived', label: 'Archived' },
+];
+function taskGroupOf(state) {
+    if (state === 'awaiting-approval' || state === 'awaiting-confirm' || state === 'gate-pending')
+        return 'needs';
+    if (state === 'done')
+        return 'done';
+    if (state === 'cancelled')
+        return 'archived';
+    return 'active';
+}
+function phaseIdByKind(detail, kind, fallback) {
+    const phases = detail.phases ?? [];
+    const match = phases.find((phase) => phase.kind === kind);
+    if (match)
+        return match.id;
+    if (fallback === 'first')
+        return phases[0]?.id ?? '';
+    if (fallback === 'last')
+        return phases[phases.length - 1]?.id ?? '';
+    return '';
+}
+function requirementsPhaseIdOf(detail) {
+    return phaseIdByKind(detail, 'requirements', 'first');
+}
+function planningPhaseIdOf(detail) {
+    return phaseIdByKind(detail, 'planning', 'first');
+}
+function reviewPhaseIdOf(detail) {
+    return phaseIdByKind(detail, 'review', 'last');
+}
+function maintenancePhaseIdOf(detail) {
+    return phaseIdByKind(detail, 'maintenance', 'none') || reviewPhaseIdOf(detail);
+}
+function resultsPhaseIdOf(detail) {
+    const phases = detail.phases ?? [];
+    const deployment = phases.find((phase) => phase.kind === 'deployment');
+    return deployment ? deployment.id : reviewPhaseIdOf(detail);
+}
+function phaseNodesOf(detail, phaseId) {
+    return detail.nodes.filter((node) => node.phaseId === phaseId);
+}
+function gateForPhase(detail, phaseId) {
+    return (detail.gates ?? []).find((gate) => gate.phaseId === phaseId) ?? null;
+}
+function defaultPhaseTabId(detail) {
+    const phases = detail.phases ?? [];
+    if (phases.length === 0)
+        return '';
+    if (detail.state === 'awaiting-confirm')
+        return requirementsPhaseIdOf(detail);
+    if (detail.pendingPhaseGateId) {
+        const gate = (detail.gates ?? []).find((item) => item.id === detail.pendingPhaseGateId);
+        if (gate) {
+            const phase = phases.find((item) => item.id === gate.phaseId);
+            if (phase)
+                return phase.id;
+        }
+    }
+    const unfinished = detail.nodes.find((node) => node.state !== 'done' && node.state !== 'skipped');
+    if (unfinished) {
+        const phase = phases.find((item) => item.id === unfinished.phaseId);
+        if (phase)
+            return phase.id;
+    }
+    if (detail.state === 'done') {
+        const results = resultsPhaseIdOf(detail);
+        if (results)
+            return results;
+    }
+    const implementation = phases.find((phase) => phase.kind === 'implementation');
+    if (implementation)
+        return implementation.id;
+    return phases[0].id;
+}
+function phaseStatusOf(detail, phase) {
+    const nodes = phaseNodesOf(detail, phase.id);
+    const gate = gateForPhase(detail, phase.id);
+    if (detail.pendingPhaseGateId && gate && gate.id === detail.pendingPhaseGateId) {
+        return { label: 'Needs approval', tone: 'warn', icon: 'alert' };
+    }
+    if (detail.state === 'awaiting-confirm' && phase.kind === 'requirements') {
+        return { label: 'Needs input', tone: 'warn', icon: 'alert' };
+    }
+    if (nodes.some((node) => node.state === 'blocked')) {
+        return { label: 'Blocked', tone: 'bad', icon: 'alert' };
+    }
+    if (nodes.some((node) => node.state === 'running')) {
+        return { label: 'In progress', tone: 'busy', icon: 'clock' };
+    }
+    if (gate && gate.state === 'approved') {
+        return { label: 'Done', tone: 'ok', icon: 'check' };
+    }
+    if (nodes.some((node) => node.state === 'ready')) {
+        return { label: 'In progress', tone: 'busy', icon: 'clock' };
+    }
+    const doneCount = nodes.filter((node) => node.state === 'done' || node.state === 'skipped').length;
+    if (nodes.length > 0 && doneCount > 0 && doneCount < nodes.length) {
+        return { label: 'In progress', tone: 'busy', icon: 'clock' };
+    }
+    if (nodes.length > 0 && doneCount === nodes.length) {
+        if (phase.exitGate === 'approve')
+            return { label: 'Needs approval', tone: 'warn', icon: 'alert' };
+        return { label: 'Done', tone: 'ok', icon: 'check' };
+    }
+    return { label: 'Not started', tone: 'idle', icon: 'circle' };
+}
+function gatePolicyLabel(phase) {
+    if (phase.exitGate === 'approve')
+        return 'Approval required';
+    if (phase.exitGate === 'notify')
+        return 'Notify at exit';
+    return 'Automatic';
+}
+function resultArtifactCountOf(detail) {
+    return detail.nodes.reduce((total, node) => total + (node.report?.artifacts?.length ?? 0), 0);
+}
+function hasResultContentOf(detail) {
+    return Boolean(detail.state === 'done' ||
+        resultArtifactCountOf(detail) > 0 ||
+        detail.nodes.some((node) => node.state === 'done' && Boolean(node.report || node.deliverable)));
+}
+function TaskStateBar(props) {
+    return h('div', { className: 'wp-statebar', role: 'group', 'aria-label': 'Task state filters' }, h('span', { className: 'wp-statebar-label' }, 'Task state'), ...props.items.map((item) => h('button', {
+        key: item.id,
+        type: 'button',
+        className: 'wp-statechip' + (props.active === item.id ? ' is-active' : ''),
+        'aria-pressed': props.active === item.id,
+        onClick: () => props.onChange(item.id),
+    }, h('span', { className: 'wp-statechip-label' }, item.label), h('span', { className: 'wp-statechip-count' }, String(item.count)))));
+}
+function TaskPhaseBar(props) {
+    if (props.phases.length === 0)
+        return null;
+    return h('div', { className: 'wp-phasebar', role: 'tablist', 'aria-label': 'Lifecycle phases' }, ...props.phases.map((phase) => {
+        const status = phaseStatusOf(props.detail, phase);
+        const count = phaseNodesOf(props.detail, phase.id).length;
+        const active = phase.id === props.activeId;
+        return h('button', {
+            key: phase.id,
+            id: 'wp-phase-tab-' + phase.id,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': active,
+            className: 'wp-phase-tab' + (active ? ' is-active' : ''),
+            title: phase.name + ' - ' + status.label,
+            onClick: () => props.onSelect(phase.id),
+        }, h('span', { className: 'wp-phase-dot tone-' + status.tone }, h(Icon, { name: status.icon, size: 12 })), h('span', { className: 'wp-phase-tab-name' }, phase.name), count > 0 ? h('span', { className: 'wp-phase-tab-count' }, String(count)) : null);
+    }));
+}
+function TaskHeader(props) {
+    const detail = props.detail;
+    const meta = stateMeta(detail.state);
+    const counts = countsOf(detail.nodes);
+    const percent = percentOf(detail);
+    const primary = primaryActionOf(detail);
+    const running = runningNodes(detail);
+    const blocked = blockedNodes(detail);
+    const pendingQuestions = detail.pendingQuestions ?? [];
+    const offline = detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled';
+    return h('section', { className: 'wp-task-head tone-' + meta.tone }, h('div', { className: 'wp-task-head-top' }, h('div', { className: 'wp-task-head-lead' }, h('div', { className: 'wp-state-orb tone-' + meta.tone, 'aria-hidden': 'true' }, h(Icon, { name: meta.icon, size: 24 })), h('div', { className: 'wp-task-head-main' }, h('div', { className: 'wp-task-head-eyebrow' }, h('span', null, 'Task'), h(StatePill, { state: detail.state }), offline ? h('span', { className: 'wp-tag' }, 'Session offline') : null), h(TaskTitle, { key: detail.planId, text: shortTask(detail.task) }), h('p', { className: 'wp-hero-hint' }, meta.hint), h('div', { className: 'wp-task-head-meta' }, h('span', null, 'Updated ' + (detail.updatedAt ? fmtRelative(detail.updatedAt) : 'just now')), h('span', null, counts.done + ' / ' + counts.total + ' steps' + (detail.revision ? ' · r' + detail.revision : '')), pendingQuestions.length > 0
+        ? h('span', { className: 'wp-tag' }, String(pendingQuestions.length) + ' question' + (pendingQuestions.length === 1 ? '' : 's'))
+        : null))), h('div', { className: 'wp-task-head-side' }, primary
+        ? h(Button, {
+            variant: 'primary',
+            primary: true,
+            className: 'wp-primary-big wp-task-primary',
+            busy: props.busy,
+            disabled: props.busy,
+            icon: primaryButtonIcon(primary.action),
+            onClick: () => props.onAction(primary.action),
+        }, h('span', { className: 'wp-primary-big-label' }, primary.label))
+        : h('div', { className: 'wp-primary-note' }, nowDoingText(detail, running)), h(Button, {
+        variant: 'outline',
+        icon: 'sliders',
+        className: 'wp-task-edit',
+        disabled: props.busy,
+        onClick: props.onEdit,
+    }, props.t('editPlan')))), primary ? h('div', { className: 'wp-task-head-help' }, primary.help) : null, h('div', { className: 'wp-task-progress-row' }, h('div', {
+        className: 'wp-task-progress',
+        role: 'progressbar',
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-valuenow': percent,
+        'aria-label': 'Progress ' + percent + '%',
+    }, h('span', { className: 'wp-task-progress-fill', style: { width: percent + '%' } })), h('span', { className: 'wp-task-progress-label' }, counts.done + ' / ' + counts.total + ' steps done')), detail.state === 'awaiting-approval' || detail.state === 'gate-pending'
+        ? h('div', { className: 'wp-callout-actions' }, detail.state === 'awaiting-approval'
+            ? h(Button, { variant: 'outline', icon: 'play', disabled: props.busy, onClick: () => props.onAction('step') }, props.t('stepMode'))
+            : null, h(Button, { variant: 'danger-ghost', disabled: props.busy, onClick: () => props.onAction('reject') }, props.t('reject')))
+        : null, offline
+        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Its conversation window is closed'), h('p', { className: 'wp-callout-text' }, 'The chat session this plan belongs to is offline, so its status will no longer update automatically. You can click "Archive" to clear it right away, or go back to the original conversation to continue.'))
+        : null, detail.reconciledByHost === true && detail.state === 'done'
+        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Automatically reconciled and closed against the delivered result in the main conversation'))
+        : null, detail.state === 'paused' && detail.budgetShort
+        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Paused: budget exhausted'), h('p', { className: 'wp-callout-text' }, detail.recommendedBudget
+            ? 'Current usage is close to the limit; consider raising it to ' + (detail.recommendedBudget / 10000).toFixed(0) + '0k tokens before continuing.'
+            : 'The current budget is exhausted; raise it before continuing.'), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', icon: 'play', onClick: () => props.onBudget?.() }, props.t('saveAndResume'))))
+        : null, blocked.length > 0 && detail.state === 'blocked'
+        ? h('div', { className: 'wp-callout tone-bad' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Why it is blocked'), h('p', { className: 'wp-callout-text' }, blocked[0] ? failureText(blocked[0]) || 'This step did not pass its checks.' : 'This step did not pass its checks.'), h('div', { className: 'wp-callout-hint' }, 'Retrying only makes up failed steps; completed work is not rerun.'))
+        : null, h(MorePanel, {
+        detail,
+        t: props.t,
+        onAction: props.onAction,
+        onCancel: props.onCancel,
+        onReplan: props.onReplan ?? (() => { }),
+        onBudget: props.onBudget ?? (() => { }),
+        onShowTech: props.onShowTech ?? (() => { }),
+        onRefresh: props.onRefresh ?? (() => { }),
+    }));
+}
+function TaskPhaseSection(props) {
+    return h('section', { className: 'wp-phase-section' }, h('div', { className: 'wp-phase-section-head' }, h('h3', { className: 'wp-phase-section-title' }, props.title), props.hint ? h('span', { className: 'wp-phase-section-hint' }, props.hint) : null), props.children);
+}
+function TaskRequirementSection(props) {
+    const detail = props.detail;
+    const requirements = detail.requirements ?? [];
+    const questions = detail.pendingQuestions ?? [];
+    const answers = detail.answers ?? [];
+    if (requirements.length === 0 && questions.length === 0 && answers.length === 0)
+        return null;
+    const canDefault = detail.state === 'awaiting-confirm' && questions.length > 0;
+    return h(TaskPhaseSection, { title: 'Requirements', ...(requirements.length > 0 ? { hint: requirements.length + ' items' } : {}) }, requirements.length > 0
+        ? h('ul', { className: 'wp-req-list' }, ...requirements.map((item, index) => h('li', { key: item.id || String(index), className: 'wp-req-item' }, h('span', { className: 'wp-req-id' }, item.id || 'R' + (index + 1)), h('span', { className: 'wp-req-text' }, item.text))))
+        : null, questions.length > 0
+        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Questions that need your answer'), h('ul', { className: 'wp-questions' }, ...questions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, canDefault
+            ? h(Button, { variant: 'primary', icon: 'spark', disabled: props.busy, onClick: () => props.onAction('use_defaults') }, 'Use recommended defaults')
+            : null, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, 'Answer in the conversation, or continue with the recommended answers.'))
+        : null, answers.length > 0
+        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Confirmed scope'), ...answers.map((item, index) => h('div', { key: index, className: 'wp-confirmed-item' }, item.question + ' → ' + item.answer)))
+        : null);
+}
+function TaskPlanningSection(props) {
+    const detail = props.detail;
+    const risks = detail.risks ?? [];
+    const assumptions = detail.assumptions ?? [];
+    const summary = detail.summary ?? '';
+    return h('div', { className: 'wp-phase-stack' }, summary || risks.length > 0 || assumptions.length > 0
+        ? h(TaskPhaseSection, { title: 'Scope & risks', hint: 'What to watch' }, summary ? h('p', { className: 'wp-plan-summary' }, summary) : null, risks.length > 0
+            ? h('ul', { className: 'wp-risk-list' }, ...risks.map((risk) => h('li', { key: risk.id, className: 'wp-risk-item' }, h('span', { className: 'wp-risk-severity' }, risk.severity || 'risk'), h('span', { className: 'wp-risk-text' }, risk.text))))
+            : null, assumptions.length > 0
+            ? h('div', { className: 'wp-assumptions' }, h('div', { className: 'wp-assumptions-title' }, 'Assumptions'), h('ul', null, ...assumptions.map((item, index) => h('li', { key: index }, item))))
+            : null)
+        : null, h(UsageDetails, { detail, t: props.t, onBudget: props.onBudget }), h(ActivityDetails, { detail, t: props.t }), h(TechDetails, { detail, t: props.t, open: props.techOpen }));
+}
+function TaskDesignSection(props) {
+    const detail = props.detail;
+    if (detail.nodes.length === 0)
+        return null;
+    const groups = groupNodes(detail.nodes);
+    const lanesByParent = new Map();
+    for (const lane of groups.lanes) {
+        if (!lane.parentId)
+            continue;
+        const list = lanesByParent.get(lane.parentId) ?? [];
+        list.push(lane);
+        lanesByParent.set(lane.parentId, list);
+    }
+    const phaseName = new Map((detail.phases ?? []).map((phase) => [phase.id, phase.name]));
+    const packages = groups.packages;
+    const others = groups.others;
+    if (packages.length === 0 && others.length === 0)
+        return null;
+    return h(TaskPhaseSection, { title: 'Plan structure', hint: packages.length + ' task group' + (packages.length === 1 ? '' : 's') }, h('ul', { className: 'wp-structure-list' }, ...packages.map((pkg) => {
+        const lanes = lanesByParent.get(pkg.id) ?? [];
+        const phaseLabel = phaseName.get(pkg.phaseId ?? '') ?? '';
+        const metaParts = [phaseLabel ? 'Phase: ' + phaseLabel : '', lanes.length > 0 ? lanes.length + ' smaller tasks' : 'Single task'];
+        return h('li', { key: pkg.id, className: 'wp-structure-item' }, h('div', { className: 'wp-structure-main' }, h('span', { className: 'wp-structure-title' }, pkg.title || 'Untitled task group'), h('span', { className: 'wp-structure-meta' }, metaParts.filter(Boolean).join(' · '))), lanes.length > 0
+            ? h('div', { className: 'wp-structure-lanes' }, ...lanes.map((lane) => h('span', { key: lane.id, className: 'wp-structure-lane' }, lane.title || 'Subtask')))
+            : null);
+    }), ...others.map((node) => {
+        const phaseLabel = phaseName.get(node.phaseId ?? '') ?? '';
+        return h('li', { key: node.id, className: 'wp-structure-item' }, h('div', { className: 'wp-structure-main' }, h('span', { className: 'wp-structure-title' }, node.title || 'Untitled task'), h('span', { className: 'wp-structure-meta' }, phaseLabel ? 'Phase: ' + phaseLabel : 'Task')));
+    })));
+}
+function TaskTestingSection(props) {
+    const detail = props.detail;
+    const nodes = detail.nodes ?? [];
+    const issues = [];
+    let total = 0;
+    let pass = 0;
+    let fail = 0;
+    for (const node of nodes) {
+        for (const check of node.report?.checks ?? []) {
+            total += 1;
+            if (check.result === 'fail') {
+                fail += 1;
+                issues.push({
+                    node,
+                    text: (check.criterion || check.id || 'Check') + (check.evidence ? ': ' + check.evidence : ''),
+                });
+            }
+            else if (check.result === 'pass') {
+                pass += 1;
+            }
+        }
+        for (const gap of node.verify?.gaps ?? []) {
+            issues.push({ node, text: gap });
+        }
+    }
+    const blocked = nodes.filter((node) => node.state === 'blocked');
+    const summary = total > 0
+        ? total + ' checks · ' + pass + ' passed' + (fail > 0 ? ' · ' + fail + ' failed' : '')
+        : 'No verification checks recorded yet.';
+    return h(TaskPhaseSection, { title: 'Verification', hint: issues.length > 0 ? issues.length + ' to review' : undefined }, h('div', { className: 'wp-test-summary' }, h(Icon, { name: issues.length > 0 || blocked.length > 0 ? 'alert' : total > 0 ? 'check' : 'clock', size: 15 }), h('span', null, summary)), issues.length > 0
+        ? h('ul', { className: 'wp-test-issues' }, ...issues.map((issue, index) => h('li', { key: index, className: 'wp-test-issue' }, h('strong', null, nodeDisplayTitle(issue.node)), h('span', null, issue.text))))
+        : null, blocked.length > 0
+        ? h('div', { className: 'wp-callout tone-bad' }, h('div', { className: 'wp-callout-title' }, 'Blocked tasks'), ...blocked.map((node) => h('div', { key: node.id, className: 'wp-test-blocked' }, nodeDisplayTitle(node) + ': ' + (failureText(node) || 'This task did not pass its checks.'))))
+        : null);
+}
+function TaskChangeLogSection(props) {
+    const changes = props.detail.changeLog ?? [];
+    if (changes.length === 0) {
+        return h(TaskPhaseSection, { title: 'Updates', hint: 'No changes yet' }, h('p', { className: 'wp-phase-empty' }, 'No updates have been recorded for this task.'));
+    }
+    return h(TaskPhaseSection, { title: 'Updates', hint: changes.length + ' changes' }, h('ul', { className: 'wp-changelog' }, ...changes
+        .slice()
+        .reverse()
+        .map((entry, index) => h('li', { key: index, className: 'wp-changelog-item' }, h('div', { className: 'wp-changelog-meta' }, formatClock(entry.at) + ' · ' + entry.actor + (entry.revision ? ' · r' + entry.revision : '')), h('div', { className: 'wp-changelog-text' }, entry.summary)))));
+}
+function TaskFeedbackSection(props) {
+    const feedback = props.detail.feedback ?? [];
+    return h(TaskPhaseSection, { title: 'Feedback & iteration', hint: feedback.length > 0 ? feedback.length + ' notes' : 'No feedback yet' }, feedback.length > 0
+        ? h('ul', { className: 'wp-feedback' }, ...feedback
+            .slice()
+            .reverse()
+            .map((entry, index) => h('li', { key: index, className: 'wp-feedback-item' }, h('div', { className: 'wp-feedback-meta' }, formatClock(entry.at) + (entry.source ? ' · ' + entry.source : '')), h('div', { className: 'wp-feedback-text' }, entry.text))))
+        : h('p', { className: 'wp-phase-empty' }, 'No review feedback yet. After the task is done, use More → Iterate to ask for changes.'));
+}
+function TaskPhaseTasks(props) {
+    const nodes = phaseNodesOf(props.detail, props.phase.id);
+    if (nodes.length === 0)
+        return null;
+    const groups = groupNodes(nodes);
+    const lanesByParent = new Map();
+    for (const lane of groups.lanes) {
+        if (!lane.parentId)
+            continue;
+        const list = lanesByParent.get(lane.parentId) ?? [];
+        list.push(lane);
+        lanesByParent.set(lane.parentId, list);
+    }
+    const mergeByParent = new Map();
+    for (const merge of groups.merges) {
+        if (merge.parentId)
+            mergeByParent.set(merge.parentId, merge);
+    }
+    const packageIds = new Set(groups.packages.map((pkg) => pkg.id));
+    const orphanLanes = groups.lanes.filter((lane) => !lane.parentId || !packageIds.has(lane.parentId));
+    const orphanMerges = groups.merges.filter((merge) => !merge.parentId || !packageIds.has(merge.parentId));
+    return h(TaskPhaseSection, { title: 'Tasks in this phase', hint: nodes.length + ' steps' }, ...groups.packages.map((pkg, index) => h(PackageCard, {
+        key: pkg.id,
+        pkg,
+        lanes: lanesByParent.get(pkg.id) ?? [],
+        merge: mergeByParent.get(pkg.id) ?? null,
+        t: props.t,
+        index,
+        open: index === 0 || pkg.state === 'running' || pkg.state === 'blocked',
+    })), ...orphanLanes.map((node) => h(NodeCard, { key: node.id, node, t: props.t })), ...orphanMerges.map((node) => h(NodeCard, { key: node.id, node, t: props.t })), ...groups.others.map((node) => h(NodeCard, { key: node.id, node, t: props.t })));
+}
+function TaskPhasePanel(props) {
+    const detail = props.detail;
+    const phase = props.phase;
+    const nodes = phaseNodesOf(detail, phase.id);
+    const gate = gateForPhase(detail, phase.id);
+    const requirementsId = requirementsPhaseIdOf(detail);
+    const planningId = planningPhaseIdOf(detail);
+    const reviewId = reviewPhaseIdOf(detail);
+    const maintenanceId = maintenancePhaseIdOf(detail);
+    const resultsId = resultsPhaseIdOf(detail);
+    const pendingGate = Boolean(gate && detail.pendingPhaseGateId === gate.id);
+    const sections = [];
+    if (pendingGate) {
+        sections.push(h('div', { key: 'gate', className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Exit checklist · ' + phase.name), phase.checklist.length > 0
+            ? h('div', null, ...phase.checklist.map((item, index) => h('label', { key: item.id, className: 'wp-check-row' }, h('input', {
+                type: 'checkbox',
+                checked: item.checked,
+                disabled: props.busy,
+                onChange: (event) => {
+                    const next = phase.checklist.map((entry, idx) => idx === index ? { ...entry, checked: event.target.checked } : entry);
+                    props.onToggleChecklist(phase.id, next);
+                },
+            }), h('span', null, item.text + (item.required ? ' (' + props.t('requiredMark') + ')' : '')))))
+            : h('p', { className: 'wp-callout-text' }, 'This phase is waiting for your approval.'), h('div', { className: 'wp-callout-hint' }, props.t('checklistHint'))));
+    }
+    if (phase.id === requirementsId &&
+        ((detail.requirements ?? []).length > 0 ||
+            (detail.pendingQuestions ?? []).length > 0 ||
+            (detail.answers ?? []).length > 0)) {
+        sections.push(h(TaskRequirementSection, {
+            key: 'requirements',
+            detail,
+            t: props.t,
+            busy: props.busy,
+            onAction: props.onAction,
+        }));
+    }
+    if (phase.id === planningId) {
+        sections.push(h(TaskPlanningSection, {
+            key: 'planning',
+            detail,
+            t: props.t,
+            onBudget: props.onBudget,
+            techOpen: props.techOpen,
+        }));
+    }
+    if (phase.kind === 'design' && detail.nodes.length > 0) {
+        sections.push(h(TaskDesignSection, { key: 'design', detail }));
+    }
+    if (phase.kind === 'testing') {
+        sections.push(h(TaskTestingSection, { key: 'testing', detail }));
+    }
+    if (phase.id === maintenanceId) {
+        sections.push(h(TaskChangeLogSection, { key: 'changelog', detail }));
+    }
+    if (phase.id === reviewId) {
+        sections.push(h(TaskFeedbackSection, { key: 'feedback', detail }));
+    }
+    if (phase.id === resultsId) {
+        sections.push(hasResultContentOf(detail)
+            ? h('div', { key: 'results' }, h(ResultsSection, {
+                detail,
+                t: props.t,
+                onCopy: (text) => props.onCopy(text, 'Path copied'),
+                onOpenArtifact: props.onOpenArtifact,
+            }))
+            : h('div', { key: 'results', className: 'wp-callout' }, h('div', { className: 'wp-callout-title' }, 'No results yet'), h('p', { className: 'wp-callout-text' }, 'Completed steps and artifact files will appear here.')));
+    }
+    if (nodes.length > 0) {
+        sections.push(h(TaskPhaseTasks, { key: 'tasks', detail, phase, t: props.t }));
+    }
+    const status = phaseStatusOf(detail, phase);
+    return h('section', {
+        id: 'wp-phase-panel-' + phase.id,
+        className: 'wp-phase-panel',
+        role: 'tabpanel',
+        'aria-labelledby': 'wp-phase-tab-' + phase.id,
+    }, h('div', { className: 'wp-phase-panel-head' }, h('div', { className: 'wp-phase-panel-title-wrap' }, h('h2', { className: 'wp-phase-title' }, phase.name), h('span', { className: 'wp-phase-gate-label' }, gatePolicyLabel(phase))), h('span', { className: 'wp-phase-panel-state' }, status.label)), sections.length > 0 ? sections : h('p', { className: 'wp-phase-empty' }, 'No work is planned for this phase yet.'));
+}
 function Dashboard(props) {
     const React = ReactImpl;
     const [appearance, switchAppearance] = useAppearance();
@@ -1978,7 +2455,9 @@ function Dashboard(props) {
     const [editOpen, setEditOpen] = React.useState(false);
     const [editTab, setEditTab] = React.useState('edit');
     const [newPlanRequest, setNewPlanRequest] = React.useState(null);
-    const [planTab, setPlanTab] = React.useState('overview');
+    const [taskFilter, setTaskFilter] = React.useState('all');
+    const [taskSearch, setTaskSearch] = React.useState('');
+    const [phaseTab, setPhaseTab] = React.useState('');
     const [promptRequest, setPromptRequest] = React.useState(null);
     const [selected, setSelected] = React.useState(null);
     const [detail, setDetail] = React.useState(null);
@@ -2087,6 +2566,28 @@ function Dashboard(props) {
         return () => clearInterval(timer);
     }, [selected, loadDetail]);
     React.useEffect(() => {
+        if (!detail)
+            return;
+        if (phaseTab && detail.phases.some((phase) => phase.id === phaseTab))
+            return;
+        setPhaseTab(defaultPhaseTabId(detail));
+    }, [detail?.planId]);
+    React.useEffect(() => {
+        if (!detail)
+            return;
+        if (detail.state === 'awaiting-confirm') {
+            const requirements = detail.phases.find((phase) => phase.kind === 'requirements');
+            if (requirements)
+                setPhaseTab(requirements.id);
+        }
+        if (detail.pendingPhaseGateId) {
+            const gate = detail.gates.find((item) => item.id === detail.pendingPhaseGateId);
+            const phase = gate ? detail.phases.find((item) => item.id === gate.phaseId) : null;
+            if (phase)
+                setPhaseTab(phase.id);
+        }
+    }, [detail?.planId, detail?.state, detail?.pendingPhaseGateId]);
+    React.useEffect(() => {
         const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
         return () => clearInterval(timer);
     }, []);
@@ -2099,7 +2600,7 @@ function Dashboard(props) {
         if (planId === selected)
             return;
         setSelected(planId);
-        setPlanTab('overview');
+        setPhaseTab('');
         setDetail(null);
         setDetailError(null);
     };
@@ -2111,7 +2612,8 @@ function Dashboard(props) {
             return;
         }
         if (action === 'results') {
-            setPlanTab('results');
+            if ((detail.phases ?? []).length > 0)
+                setPhaseTab(resultsPhaseIdOf(detail));
             setMobileView('detail');
             return;
         }
@@ -2130,6 +2632,7 @@ function Dashboard(props) {
             await loadList();
             if (newPlanId) {
                 setSelected(newPlanId);
+                setPhaseTab('');
                 setMobileView('detail');
                 await loadDetail(newPlanId);
             }
@@ -2218,7 +2721,9 @@ function Dashboard(props) {
             await loadList();
             if (planId) {
                 setSelected(planId);
-                setPlanTab('overview');
+                setPhaseTab('');
+                setTaskFilter('all');
+                setTaskSearch('');
                 setMobileView('detail');
                 await loadDetail(planId);
             }
@@ -2278,126 +2783,169 @@ function Dashboard(props) {
         }
     };
     const visibleDetail = detail;
-    const resultArtifactCount = visibleDetail ? visibleDetail.nodes.reduce((total, node) => total + (node.report?.artifacts?.length ?? 0), 0) : 0;
-    const detailTabs = [
-        { id: 'overview', label: 'Overview' },
-        { id: 'steps', label: 'Steps', count: visibleDetail ? countsOf(visibleDetail.nodes).total : 0 },
-        { id: 'results', label: 'Results', count: resultArtifactCount },
-        { id: 'details', label: 'Details' },
-    ];
-    const detailPrimary = visibleDetail ? primaryActionOf(visibleDetail) : null;
-    const headerPrimary = detailPrimary && !(planTab === 'results' && detailPrimary.action === 'results') ? detailPrimary : null;
-    const hasResultContent = Boolean(visibleDetail && (visibleDetail.state === 'done' || resultArtifactCount > 0 || visibleDetail.nodes.some((node) => node.state === 'done' && Boolean(node.report || node.deliverable))));
+    const taskFilterItems = TASK_GROUPS.map((group) => ({
+        id: group.id,
+        label: group.label,
+        count: group.id === 'all'
+            ? rows.length
+            : rows.filter((row) => taskGroupOf(row.state) === group.id).length,
+    }));
+    const searchFold = taskSearch.trim().toLowerCase();
+    const visibleRows = rows.filter((row) => {
+        if (taskFilter !== 'all' && taskGroupOf(row.state) !== taskFilter)
+            return false;
+        if (!searchFold)
+            return true;
+        return shortTask(row.task).toLowerCase().includes(searchFold) || row.planId.toLowerCase().includes(searchFold);
+    });
+    const phaseList = visibleDetail ? visibleDetail.phases ?? [] : [];
+    const fallbackPhaseId = visibleDetail ? defaultPhaseTabId(visibleDetail) : '';
+    const activePhase = visibleDetail
+        ? (phaseList.find((phase) => phase.id === phaseTab) ??
+            phaseList.find((phase) => phase.id === fallbackPhaseId) ??
+            phaseList[0] ??
+            null)
+        : null;
+    const planningId = visibleDetail ? planningPhaseIdOf(visibleDetail) : '';
     const showList = mobileView === 'list';
     const showDetail = mobileView === 'detail';
-    const showResults = mobileView === 'results';
     const bottomPrimary = visibleDetail ? primaryActionOf(visibleDetail) : null;
     const bottomCancel = Boolean(visibleDetail && visibleDetail.state !== 'done' && visibleDetail.state !== 'cancelled');
-    const backLabel = showResults ? 'Back to details' : showDetail ? props.t('back') : 'Back to conversation';
+    const backLabel = showDetail ? props.t('back') : 'Back to conversation';
     const onBack = () => {
-        if (showResults)
-            setMobileView('detail');
-        else if (showDetail)
+        if (showDetail)
             setMobileView('list');
         else
             props.onHome?.();
     };
-    return h('div', { className: 'wp-root', 'data-wp-theme': appearance, 'data-wp-cute': cute ? 'true' : 'false' }, h('header', { className: `wp-topbar ${mobileView === 'detail' ? 'has-detail' : ''}` }, h(Button, { className: 'wp-topbar-back', variant: 'ghost', icon: 'back', onClick: onBack, ariaLabel: backLabel, title: backLabel }), h('div', { className: 'wp-brand' }, h('span', { className: 'wp-brand-mark' }, h(Icon, { name: cute ? 'heart' : 'list', size: 22 })), h('div', null, h('div', { className: 'wp-brand-title' }, props.t('title')), h('p', { className: 'wp-brand-sub' }, props.t('subtitle')))), h('div', { className: 'wp-topbar-actions' }, h('span', { className: 'wp-auto' }, h('span', { className: 'wp-auto-dot' }), props.t('auto')), h(AppearanceToggle, { appearance, onToggle: switchAppearance, t: props.t }), h(Button, { variant: 'ghost', className: 'wp-help-btn', onClick: () => setHelpOpen(true), ariaLabel: props.t('help') }, h('span', { className: 'wp-help-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'help', size: 18 })), h('span', { className: 'wp-btn-label' }, props.t('help'))), h(Button, {
-        variant: 'outline',
-        icon: 'sliders',
-        className: 'wp-edit-btn',
-        disabled: busy || !detail,
-        onClick: () => {
-            setEditTab('edit');
-            setEditOpen(true);
-        },
-    }, h('span', { className: 'wp-btn-label' }, props.t('editPlan'))), h(Button, {
+    return h('div', { className: 'wp-root', 'data-wp-theme': appearance, 'data-wp-cute': cute ? 'true' : 'false' }, h('header', { className: 'wp-topbar ' + (mobileView === 'detail' ? 'has-detail' : '') }, h(Button, { className: 'wp-topbar-back', variant: 'ghost', icon: 'back', onClick: onBack, ariaLabel: backLabel, title: backLabel }), h('div', { className: 'wp-brand' }, h('span', { className: 'wp-brand-mark' }, h(Icon, { name: cute ? 'heart' : 'list', size: 22 })), h('div', null, h('div', { className: 'wp-brand-title' }, props.t('title')), h('p', { className: 'wp-brand-sub' }, props.t('subtitle')))), h('div', { className: 'wp-topbar-actions' }, props.onHome
+        ? h(Button, {
+            variant: 'ghost',
+            icon: 'back',
+            className: 'wp-chat-btn',
+            onClick: props.onHome,
+            title: 'Back to conversation',
+            ariaLabel: 'Back to conversation',
+        }, h('span', { className: 'wp-btn-label' }, 'Chat'))
+        : null, h(AppearanceToggle, { appearance, onToggle: switchAppearance, t: props.t }), h(Button, {
+        variant: 'ghost',
+        className: 'wp-help-btn',
+        onClick: () => setHelpOpen(true),
+        ariaLabel: props.t('help'),
+    }, h('span', { className: 'wp-help-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'help', size: 18 })), h('span', { className: 'wp-btn-label' }, props.t('help'))), h(Button, {
         variant: 'primary',
         icon: 'spark',
         className: 'wp-new-btn',
         disabled: busy,
         onClick: () => setNewPlanRequest({}),
-    }, h('span', { className: 'wp-btn-label' }, props.t('newPlan'))), h(Button, {
+        title: 'New task',
+        ariaLabel: 'New task',
+    }, h('span', { className: 'wp-btn-label' }, 'New task')), h(Button, {
         variant: 'outline',
         icon: 'refresh',
         className: 'wp-refresh-btn',
+        ariaLabel: props.t('refresh'),
+        title: props.t('refresh'),
         onClick: () => {
             void loadList();
             if (selected)
                 void loadDetail(selected);
         },
-    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, 'Start a new task'), h('span', null, 'Use New plan above, or describe a multi-step task in the conversation. This panel tracks progress and results.')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, 'Back to conversation') : null), suggestions.length > 0
-        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), props.t('suggestionTitle')), h('p', { className: 'wp-callout-text' }, suggestions[0]?.task ?? ''), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', disabled: busy, onClick: () => { const first = suggestions[0]; if (first) {
-                setSuggestions([]);
-                setNewPlanRequest({ initialTask: first.task });
-            } } }, props.t('suggestionCreate')), h(Button, { variant: 'ghost', onClick: () => setSuggestions([]) }, props.t('suggestionDismiss'))))
+    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h(TaskStateBar, { items: taskFilterItems, active: taskFilter, onChange: setTaskFilter }), suggestions.length > 0
+        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), props.t('suggestionTitle')), h('p', { className: 'wp-callout-text' }, suggestions[0]?.task ?? ''), h('div', { className: 'wp-callout-actions' }, h(Button, {
+            variant: 'primary',
+            disabled: busy,
+            onClick: () => {
+                const first = suggestions[0];
+                if (first) {
+                    setSuggestions([]);
+                    setNewPlanRequest({ initialTask: first.task });
+                }
+            },
+        }, props.t('suggestionCreate')), h(Button, { variant: 'ghost', onClick: () => setSuggestions([]) }, props.t('suggestionDismiss'))))
         : null, listError && rows.length > 0
-        ? h('div', { className: 'wp-stale', role: 'alert' }, `${props.t('failedBody')} (${lastFetched ? `last ${formatClock(lastFetched)}` : 'never succeeded'})`)
-        : null, h('div', { className: `wp-layout ${rows.length === 0 ? 'is-single' : ''}` }, h('aside', { className: `wp-list-pane ${showList ? 'is-mobile-visible' : ''} ${showDetail || showResults ? 'is-mobile-hidden' : ''}` }, loading && rows.length === 0
+        ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('failedBody') + ' (' + (lastFetched ? 'last ' + formatClock(lastFetched) : 'never succeeded') + ')')
+        : null, h('div', { className: 'wp-layout ' + (rows.length === 0 ? 'is-single' : '') }, h('aside', {
+        className: 'wp-list-pane ' +
+            (showList ? 'is-mobile-visible' : '') +
+            ' ' +
+            (showDetail ? 'is-mobile-hidden' : ''),
+    }, loading && rows.length === 0
         ? h(LoadingSkeleton)
         : rows.length === 0
             ? listError
                 ? h(ErrorState, { message: listError, onRetry: () => { void loadList(); }, t: props.t })
-                : h(EmptyState, { t: props.t })
-            : h(PlanList, { rows, selected, onSelect: selectPlan, onCleanupStale: () => { void cleanupStale(); }, t: props.t, now })), rows.length === 0
+                : h(EmptyState, { t: props.t, onNew: () => setNewPlanRequest({}) })
+            : h(PlanList, {
+                rows: visibleRows,
+                totalRows: rows.length,
+                selected,
+                onSelect: selectPlan,
+                onNew: () => setNewPlanRequest({}),
+                onCleanupStale: () => { void cleanupStale(); },
+                onShowAll: () => {
+                    setTaskFilter('all');
+                    setTaskSearch('');
+                },
+                search: taskSearch,
+                onSearchChange: setTaskSearch,
+                t: props.t,
+                now,
+            })), rows.length === 0
         ? null
-        : h('main', { className: `wp-detail-pane ${showDetail || showResults ? 'is-mobile-visible' : ''} ${showList ? 'is-mobile-hidden' : ''}` }, shouldShowDetailSkeleton(detailLoading, visibleDetail, detailError, rows.length)
+        : h('main', {
+            className: 'wp-detail-pane ' +
+                (showDetail ? 'is-mobile-visible' : '') +
+                ' ' +
+                (showList ? 'is-mobile-hidden' : ''),
+        }, shouldShowDetailSkeleton(detailLoading, visibleDetail, detailError, rows.length)
             ? h(LoadingSkeleton)
             : detailError && !visibleDetail
                 ? h(ErrorState, { message: detailError, onRetry: () => selected && loadDetail(selected), t: props.t })
                 : !visibleDetail
                     ? h('div', { className: 'wp-empty-slim' }, props.t('noDetail'))
-                    : showResults
-                        ? h('div', { className: 'wp-result-screen' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, 'View results'), h('span', { className: 'wp-section-sub' }, 'All results are here; click a file to read its content')), h(ResultsSection, {
+                    : h('div', null, h(TaskHeader, {
+                        detail: visibleDetail,
+                        t: props.t,
+                        busy,
+                        onAction: requestAction,
+                        onCancel: () => setConfirming(true),
+                        onReplan: () => setReplanning(true),
+                        onBudget: () => setBudgetOpen(true),
+                        onShowTech: () => {
+                            if (!planningId)
+                                return;
+                            setPhaseTab(planningId);
+                            setTechOpen(true);
+                        },
+                        onRefresh: () => {
+                            void loadList();
+                            if (selected)
+                                void loadDetail(selected);
+                        },
+                        onEdit: () => {
+                            setEditTab('edit');
+                            setEditOpen(true);
+                        },
+                    }), h(TaskPhaseBar, {
+                        detail: visibleDetail,
+                        phases: phaseList,
+                        activeId: activePhase?.id ?? '',
+                        onSelect: setPhaseTab,
+                    }), activePhase
+                        ? h(TaskPhasePanel, {
                             detail: visibleDetail,
+                            phase: activePhase,
                             t: props.t,
-                            onCopy: (text) => { void copyText(text, 'Path copied'); },
+                            busy,
+                            onAction: requestAction,
+                            onToggleChecklist: toggleChecklist,
+                            onBudget: () => setBudgetOpen(true),
+                            onCopy: (text, okText) => { void copyText(text, okText); },
                             onOpenArtifact: (path) => setArtifactPath(path),
-                            onBack: () => setMobileView('detail'),
-                            backLabel: 'Back to details',
-                        }))
-                        : h('div', null, planTab !== 'overview' && visibleDetail
-                            ? h('div', { className: 'wp-plan-head' }, h('div', { className: 'wp-plan-head-main' }, h('span', { className: 'wp-plan-head-title' }, shortTask(visibleDetail.task)), h(StatePill, { state: visibleDetail.state })), headerPrimary
-                                ? h(Button, {
-                                    variant: 'primary',
-                                    icon: primaryButtonIcon(headerPrimary.action),
-                                    className: 'wp-plan-head-action',
-                                    busy,
-                                    disabled: busy,
-                                    onClick: () => requestAction(headerPrimary.action),
-                                }, headerPrimary.label)
-                                : null)
-                            : null, h(TabBar, {
-                            items: detailTabs,
-                            active: planTab,
-                            onChange: (id) => setPlanTab(id),
-                            ariaLabel: 'Plan sections',
-                        }), detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, planTab === 'overview'
-                            ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(HeroCard, {
-                                detail: visibleDetail,
-                                t: props.t,
-                                onAction: requestAction,
-                                onCancel: () => setConfirming(true),
-                                onReplan: () => setReplanning(true),
-                                onBudget: () => setBudgetOpen(true),
-                                onShowTech: () => { setTechOpen(true); setPlanTab('details'); },
-                                onRefresh: () => { void loadList(); if (selected)
-                                    void loadDetail(selected); },
-                                onToggleChecklist: toggleChecklist,
-                                busy,
-                            }))
-                            : planTab === 'steps'
-                                ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(StepsSection, { detail: visibleDetail, t: props.t }))
-                                : planTab === 'results'
-                                    ? h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, hasResultContent
-                                        ? h(ResultsSection, {
-                                            detail: visibleDetail,
-                                            t: props.t,
-                                            onCopy: (text) => { void copyText(text, 'Path copied'); },
-                                            onOpenArtifact: (path) => setArtifactPath(path),
-                                        })
-                                        : h('div', { className: 'wp-callout' }, h('div', { className: 'wp-callout-title' }, 'No results yet'), h('p', { className: 'wp-callout-text' }, 'Completed steps and artifact files will appear here.')))
-                                    : h('div', { className: 'wp-tab-panel', role: 'tabpanel' }, h(UsageDetails, { detail: visibleDetail, t: props.t, onBudget: () => setBudgetOpen(true) }), h(ActivityDetails, { detail: visibleDetail, t: props.t }), h(TechDetails, { detail: visibleDetail, t: props.t, open: techOpen })), h('div', { className: 'wp-footer' }, props.t('refreshHint') + ' · ' + (lastFetched ? 'Last updated ' + formatClock(lastFetched) : ''))))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
+                            techOpen,
+                        })
+                        : h('div', { className: 'wp-callout' }, h('div', { className: 'wp-callout-title' }, 'No lifecycle phases'), h('p', { className: 'wp-callout-text' }, 'Open Edit plan to add phases to this task.')), detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, h('div', { className: 'wp-footer' }, props.t('refreshHint') + ' · ' + (lastFetched ? 'Last updated ' + formatClock(lastFetched) : ''))))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
         ? h('div', { className: 'wp-bottom-bar' }, bottomPrimary
             ? h(Button, {
                 variant: 'primary',
@@ -2956,6 +3504,134 @@ body[data-ds-dark-theme] .wp-sidebar-icon.is-plain { background: var(--dsw-alias
   .wp-more-btn { flex: 1 1 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .wp-root *, .wp-root *::before, .wp-root *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* Phase-first task UI */
+.wp-statebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0 2px; margin: 0 0 8px; }
+.wp-statebar-label { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--wp-text-3); margin-right: 2px; }
+.wp-statechip { display: inline-flex; align-items: center; gap: 6px; min-height: 31px; padding: 4px 11px; border: 1px solid var(--wp-border); border-radius: 999px; background: var(--wp-surface); color: var(--wp-text-2); font: inherit; font-size: 12.5px; font-weight: 750; cursor: pointer; white-space: nowrap; transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
+.wp-statechip:hover { border-color: var(--wp-border-strong); box-shadow: var(--wp-shadow-soft); }
+.wp-statechip.is-active { color: var(--wp-on-primary); background: var(--wp-accent); border-color: var(--wp-accent); }
+.wp-statechip-count { min-width: 18px; padding: 1px 5px; border-radius: 999px; background: var(--wp-surface-2); color: var(--wp-text-2); font-size: 11px; text-align: center; }
+.wp-statechip.is-active .wp-statechip-count { background: rgba(255,255,255,.28); color: inherit; }
+
+.wp-task-head { margin: 14px 0 12px; padding: 16px 18px 13px; border: 1px solid var(--wp-border); border-left: 5px solid var(--wp-accent); border-radius: var(--wp-radius); background-color: var(--wp-surface); background-image: var(--wp-sheen); box-shadow: var(--wp-shadow); }
+.wp-task-head.tone-ok { border-left-color: var(--wp-ok); }
+.wp-task-head.tone-busy { border-left-color: var(--wp-busy); }
+.wp-task-head.tone-warn { border-left-color: var(--wp-warn); }
+.wp-task-head.tone-bad { border-left-color: var(--wp-bad); }
+.wp-task-head.tone-idle { border-left-color: var(--wp-idle); }
+.wp-task-head.tone-skip { border-left-color: var(--wp-skip); }
+.wp-task-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.wp-task-head-lead { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.wp-task-head-main { min-width: 0; }
+.wp-task-head-eyebrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--wp-text-3); }
+.wp-task-head-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 7px; font-size: 12px; color: var(--wp-text-3); }
+.wp-task-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.wp-task-primary { min-height: 48px; }
+.wp-task-edit { white-space: nowrap; }
+.wp-task-head-help { margin: 8px 0 0 50px; font-size: 12px; line-height: 1.4; color: var(--wp-text-2); }
+.wp-task-progress-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.wp-task-progress { flex: 1 1 auto; height: 7px; border: 1px solid var(--wp-border); border-radius: 999px; background: var(--wp-surface-2); overflow: hidden; }
+.wp-task-progress-fill { display: block; height: 100%; border-radius: 999px; background: var(--wp-primary); }
+.wp-task-progress-label { flex: none; font-size: 11.5px; font-weight: 700; color: var(--wp-text-2); }
+.wp-task-head .wp-more { margin-top: 12px; }
+
+.wp-phasebar { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; padding: 4px 2px 8px; margin: 0 0 6px; }
+.wp-phase-tab { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; padding: 9px 12px; border: 1px solid var(--wp-border); border-radius: 999px; background: var(--wp-surface); color: var(--wp-text-2); font: inherit; font-size: 12.5px; font-weight: 750; cursor: pointer; white-space: nowrap; transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
+.wp-phase-tab:hover { border-color: var(--wp-border-strong); box-shadow: var(--wp-shadow-soft); }
+.wp-phase-tab.is-active { color: var(--wp-text); border-color: var(--wp-accent); background: var(--wp-accent-weak); box-shadow: 0 0 0 2px var(--wp-accent-weak); }
+.wp-phase-dot { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 999px; background: var(--wp-skip-weak); color: var(--wp-skip); flex: none; }
+.wp-phase-dot.tone-ok { background: var(--wp-ok-weak); color: var(--wp-ok); }
+.wp-phase-dot.tone-busy { background: var(--wp-idle-weak); color: var(--wp-busy); }
+.wp-phase-dot.tone-warn { background: var(--wp-warn-weak); color: var(--wp-warn); }
+.wp-phase-dot.tone-bad { background: var(--wp-bad-weak); color: var(--wp-bad); }
+.wp-phase-dot.tone-idle { background: var(--wp-skip-weak); color: var(--wp-text-3); }
+.wp-phase-dot.tone-skip { background: var(--wp-skip-weak); color: var(--wp-skip); }
+.wp-phase-tab-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.wp-phase-tab-count { min-width: 18px; padding: 1px 5px; border-radius: 999px; background: var(--wp-surface-2); color: var(--wp-text-2); font-size: 11px; text-align: center; }
+.wp-phase-tab.is-active .wp-phase-tab-count { background: var(--wp-accent); color: var(--wp-on-primary); }
+
+.wp-phase-panel { min-width: 0; margin-top: 8px; }
+.wp-phase-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.wp-phase-panel-title-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wp-phase-title { margin: 0; font-size: 20px; line-height: 1.2; color: var(--wp-text); }
+.wp-phase-gate-label { display: inline-flex; align-items: center; padding: 3px 9px; border: 1px solid var(--wp-border); border-radius: 999px; background: var(--wp-surface-2); color: var(--wp-text-2); font-size: 11px; font-weight: 700; }
+.wp-phase-panel-state { flex: none; padding: 4px 10px; border-radius: 999px; background: var(--wp-accent-weak); color: var(--wp-text-2); font-size: 11.5px; font-weight: 750; }
+.wp-phase-section { margin: 0 0 16px; padding: 14px 15px; border: 1px solid var(--wp-border); border-radius: 18px; background: var(--wp-surface); box-shadow: var(--wp-shadow-soft); }
+.wp-phase-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.wp-phase-section-title { margin: 0; font-size: 14px; color: var(--wp-text); }
+.wp-phase-section-hint { flex: none; font-size: 11.5px; color: var(--wp-text-3); }
+.wp-phase-stack { min-width: 0; }
+.wp-phase-empty { margin: 8px 0; font-size: 13px; line-height: 1.5; color: var(--wp-text-3); }
+
+.wp-req-list, .wp-risk-list, .wp-test-issues, .wp-structure-list, .wp-feedback, .wp-changelog { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wp-req-item { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; }
+.wp-req-id { flex: none; min-width: 34px; padding: 1px 6px; border-radius: 6px; background: var(--wp-surface-2); color: var(--wp-text-3); font-family: var(--wp-code); font-size: 11px; text-align: center; }
+.wp-req-text { color: var(--wp-text-2); }
+.wp-plan-summary { margin: 0 0 8px; font-size: 13px; line-height: 1.55; color: var(--wp-text-2); }
+.wp-risk-item { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; }
+.wp-risk-severity { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--wp-warn-weak); color: var(--wp-warn); font-size: 10.5px; font-weight: 750; text-transform: uppercase; }
+.wp-risk-text { color: var(--wp-text-2); }
+.wp-assumptions { margin-top: 10px; }
+.wp-assumptions-title { margin-bottom: 4px; font-size: 12px; font-weight: 750; color: var(--wp-text-2); }
+.wp-assumptions ul { margin: 0; padding-left: 18px; color: var(--wp-text-2); font-size: 13px; line-height: 1.45; }
+.wp-structure-list { gap: 0; }
+.wp-structure-item { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-bottom: 1px dashed var(--wp-border); }
+.wp-structure-item:last-child { border-bottom: 0; }
+.wp-structure-main { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.wp-structure-title { font-size: 13px; font-weight: 750; color: var(--wp-text); }
+.wp-structure-meta { font-size: 11px; color: var(--wp-text-3); text-align: right; }
+.wp-structure-lanes { display: flex; flex-wrap: wrap; gap: 5px; }
+.wp-structure-lane { padding: 2px 7px; border-radius: 999px; background: var(--wp-surface-2); color: var(--wp-text-2); font-size: 11px; }
+.wp-test-summary { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; font-weight: 700; color: var(--wp-text-2); }
+.wp-test-issue { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 10px; background: var(--wp-bad-weak); color: var(--wp-bad); font-size: 12.5px; line-height: 1.4; }
+.wp-test-issue strong { font-size: 12px; }
+.wp-test-blocked { font-size: 12.5px; line-height: 1.4; }
+.wp-changelog-item, .wp-feedback-item { padding: 8px 0; border-bottom: 1px dashed var(--wp-border); }
+.wp-changelog-item:last-child, .wp-feedback-item:last-child { border-bottom: 0; }
+.wp-changelog-meta, .wp-feedback-meta { margin-bottom: 3px; font-size: 11px; color: var(--wp-text-3); }
+.wp-changelog-text, .wp-feedback-text { font-size: 13px; line-height: 1.45; color: var(--wp-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wp-check-row { display: flex; align-items: center; gap: 7px; margin: 6px 0; font-size: 13px; color: var(--wp-text-2); }
+.wp-check-row input { accent-color: var(--wp-accent); }
+
+.wp-list-title-row { display: flex; align-items: baseline; gap: 8px; }
+.wp-list-head { align-items: center; }
+.wp-list-group-wrap { margin-bottom: 12px; }
+.wp-list-group { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--wp-text-3); }
+.wp-list-group-count { margin-left: auto; font-size: 11px; font-weight: 750; color: var(--wp-text-3); letter-spacing: 0; }
+.wp-list-search { position: relative; display: flex; align-items: center; gap: 6px; margin: 8px 0 10px; }
+.wp-list-search input { width: 100%; min-height: 38px; padding: 8px 34px 8px 11px; border: 1px solid var(--wp-border); border-radius: 12px; background: var(--wp-surface); color: var(--wp-text); font: inherit; font-size: 13px; outline: none; }
+.wp-list-search input:focus { border-color: var(--wp-accent); box-shadow: 0 0 0 2px var(--wp-accent-weak); }
+.wp-list-search input::-webkit-search-cancel-button { display: none; }
+.wp-list-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: var(--wp-surface-2); color: var(--wp-text-3); cursor: pointer; }
+.wp-list-stale { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 7px 9px; border: 1px dashed var(--wp-border-strong); border-radius: 12px; font-size: 11.5px; color: var(--wp-text-3); }
+.wp-list-new { flex: none; min-width: 36px; min-height: 36px; padding: 6px 9px; }
+.wp-list-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 12px; font-size: 13px; color: var(--wp-text-3); }
+.wp-link-btn { padding: 2px 0; border: 0; background: transparent; color: var(--wp-accent); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.wp-plan-row.group-needs { border-left: 3px solid var(--wp-warn); }
+.wp-plan-row.group-archived { opacity: .72; }
+.wp-empty .wp-btn { margin-top: 8px; }
+.wp-task-head .wp-state-orb { flex: none; }
+
+@media (max-width: 760px) {
+  .wp-chat-btn { display: none; }
+  .wp-statebar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .wp-statebar-label { display: none; }
+  .wp-statechip { flex: 0 0 auto; }
+  .wp-task-head { padding: 14px; border-radius: 20px; }
+  .wp-task-head-top { flex-direction: column; gap: 12px; }
+  .wp-task-head-side { width: 100%; justify-content: stretch; }
+  .wp-task-head-side .wp-task-primary { flex: 1 1 auto; }
+  .wp-task-head-side .wp-task-edit { flex: none; }
+  .wp-task-head-help { margin-left: 0; }
+  .wp-task-progress-row { flex-direction: column; align-items: stretch; gap: 5px; }
+  .wp-task-progress-label { text-align: right; }
+  .wp-phase-title { font-size: 18px; }
+  .wp-phasebar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+  .wp-phase-section { padding: 12px; }
+  .wp-structure-main { flex-direction: column; gap: 2px; }
+  .wp-structure-meta { text-align: left; }
+}
 `;
 function injectStyles() {
     if (typeof document === 'undefined')
@@ -3050,6 +3726,19 @@ window.__ModuleLoader__?.load({
                 humanAction,
                 TabBar,
                 NewPlanDialog,
+                TaskStateBar,
+                TaskPhaseBar,
+                TaskHeader,
+                TaskPhasePanel,
+                PlanList,
+                Dashboard,
+                taskGroupOf,
+                defaultPhaseTabId,
+                phaseStatusOf,
+                requirementsPhaseIdOf,
+                planningPhaseIdOf,
+                resultsPhaseIdOf,
+                TASK_GROUPS,
                 fmtRelative,
                 shortTask,
                 shouldShowDetailSkeleton,
