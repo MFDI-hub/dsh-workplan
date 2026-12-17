@@ -293,6 +293,128 @@ test('task header renders the task, primary action, progress, and edit control',
   assert.ok(html.includes('steps done'))
 })
 
+test('blueprintPending with answers exposes Build plan as the primary action', () => {
+  const ui = loadUi()
+  const action = ui.internals.primaryActionOf(makeDetail({
+    state: 'awaiting-confirm',
+    blueprintPending: true,
+    pendingQuestions: [],
+    answers: [{ id: 'q1', question: 'Which format?', answer: 'Markdown' }],
+  }))
+  assert.equal(action.action, 'retry_blueprint')
+  assert.equal(action.label, 'Build plan')
+  assert.match(action.help, /answers are saved/i)
+
+  const formAction = ui.internals.primaryActionOf(makeDetail({
+    state: 'awaiting-confirm',
+    blueprintPending: false,
+    pendingQuestions: ['Which format?'],
+    answers: [],
+  }))
+  assert.equal(formAction.action, 'use_defaults')
+})
+
+test('api detail normalization keeps the clarification options, defaults, and blueprint pending flag', () => {
+  const ui = loadUi()
+  const detail = ui.internals.normalizeDetail({
+    plan: {
+      planId: 'p-ai',
+      task: 'Write a report',
+      state: 'awaiting-confirm',
+      pendingQuestions: ['Which format?'],
+      blueprintPending: true,
+      answers: [{ id: 'q1', question: 'Which format?', answer: 'Markdown' }],
+      clarification: [
+        {
+          id: 'q1',
+          question: 'Which format?',
+          whyMatters: 'Changes the deliverable.',
+          options: ['Markdown', 'HTML'],
+          default: 'Markdown',
+        },
+      ],
+    },
+  })
+  assert.ok(detail)
+  assert.equal(detail.blueprintPending, true)
+  assert.equal(detail.answers[0].id, 'q1')
+  assert.equal(detail.clarification[0].question, 'Which format?')
+  assert.equal(detail.clarification[0].options.length, 2)
+  assert.equal(detail.clarification[0].default, 'Markdown')
+  assert.equal(detail.clarification[0].whyMatters, 'Changes the deliverable.')
+})
+
+test('requirements panel renders the in-panel AI answer form and the Build plan retry callout', () => {
+  const ui = loadUi()
+  const phases = makeDetail().phases
+  const formDetail = makeDetail({
+    state: 'awaiting-confirm',
+    blueprintPending: false,
+    pendingQuestions: ['Which format?'],
+    answers: [],
+    clarification: [
+      {
+        id: 'q1',
+        question: 'Which format?',
+        whyMatters: 'Changes the deliverable.',
+        options: ['Markdown', 'HTML'],
+        default: 'Markdown',
+      },
+    ],
+    nodes: [],
+  })
+  const formHtml = renderToStaticMarkup(React.createElement(ui.internals.TaskPhasePanel, {
+    detail: formDetail,
+    phase: phases[0],
+    t: (key) => key,
+    busy: false,
+    onAction: () => {},
+    onToggleChecklist: () => {},
+    onBudget: () => {},
+    onCopy: () => {},
+    onOpenArtifact: () => {},
+    onAnswerQuestions: () => {},
+    onRetryBlueprint: () => {},
+    techOpen: false,
+  }))
+  assert.ok(formHtml.includes('Questions that need your answer'))
+  assert.ok(formHtml.includes('Which format?'))
+  assert.ok(formHtml.includes('Changes the deliverable.'))
+  assert.ok(formHtml.includes('Markdown'))
+  assert.ok(formHtml.includes('HTML'))
+  assert.ok(formHtml.includes('Continue with my answers'))
+  assert.ok(formHtml.includes('Use recommended defaults'))
+  assert.ok(formHtml.includes('aria-pressed="true"'))
+  assert.ok(formHtml.includes('wp-answer-input'))
+  assert.ok(formHtml.includes('You can also answer in the chat'))
+
+  const retryDetail = makeDetail({
+    state: 'awaiting-confirm',
+    blueprintPending: true,
+    pendingQuestions: [],
+    answers: [{ id: 'q1', question: 'Which format?', answer: 'Markdown' }],
+    clarification: [],
+    nodes: [],
+  })
+  const retryHtml = renderToStaticMarkup(React.createElement(ui.internals.TaskPhasePanel, {
+    detail: retryDetail,
+    phase: phases[0],
+    t: (key) => key,
+    busy: false,
+    onAction: () => {},
+    onToggleChecklist: () => {},
+    onBudget: () => {},
+    onCopy: () => {},
+    onOpenArtifact: () => {},
+    onRetryBlueprint: () => {},
+    techOpen: false,
+  }))
+  assert.ok(retryHtml.includes('The AI still needs to build this task'))
+  assert.ok(retryHtml.includes('Build plan'))
+  assert.ok(retryHtml.includes('Confirmed scope'))
+})
+
+
 test('dashboard shell renders the task state bar and new-task control', () => {
   const ui = loadUi()
   const html = renderToStaticMarkup(React.createElement(ui.internals.Dashboard, { t: (key) => key }))

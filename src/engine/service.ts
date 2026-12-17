@@ -180,7 +180,9 @@ export interface PlanDetail10 extends StatusView10 {
   budget: Plan10['budget'];
   nodes: Array<Record<string, unknown>>;
   assumptions: string[];
-  answers: Array<{ question: string; answer: string }>;
+  answers: Array<{ id?: string; question: string; answer: string }>;
+  clarification?: Plan10['clarification'];
+  blueprintPending?: boolean;
   updatedAt: number;
   createdAt: number;
   sessionOnline: boolean;
@@ -255,6 +257,7 @@ export class WorkplanService10 {
   readonly store: Store10;
   readonly aborts = new Map<string, AbortController>();
   private readonly runningRuns = new Map<string, Promise<RunResult10>>();
+  private readonly recentSessions = new Map<string, number>();
   private readonly recent = new Map<string, string[]>();
   private readonly handled = new Set<string>();
   private readonly suggestionMap = new Map<string, { task: string; kind: string; at: number }>();
@@ -290,6 +293,35 @@ export class WorkplanService10 {
     }
   }
 
+  /** Remember which conversation a plan panel action belongs to, so a new task attaches to the live chat. */
+  rememberSession(sessionId: string | undefined): void {
+    if (!sessionId) return;
+    this.recentSessions.set(sessionId, Date.now());
+    if (this.recentSessions.size <= 20) return;
+    let oldest = '';
+    let oldestAt = Number.POSITIVE_INFINITY;
+    for (const [id, seenAt] of this.recentSessions) {
+      if (seenAt < oldestAt) {
+        oldest = id;
+        oldestAt = seenAt;
+      }
+    }
+    if (oldest) this.recentSessions.delete(oldest);
+  }
+
+  /** Most recently active conversation that still has a live agent. */
+  currentOnlineSession(): string {
+    let current = '';
+    let bestAt = 0;
+    for (const [sessionId, seenAt] of this.recentSessions) {
+      if (seenAt > bestAt && this.isSessionOnline(sessionId)) {
+        current = sessionId;
+        bestAt = seenAt;
+      }
+    }
+    return current;
+  }
+
   private sanitizeRuntimeState(plan: Plan10): Plan10 {
     if (plan.state === 'running' && !this.runningRuns.has(plan.planId)) {
       setPlanState(plan, 'paused', 'Detected that the last run was interrupted (no active runner in the background); corrected to paused automatically');
@@ -305,6 +337,7 @@ export class WorkplanService10 {
       const sessionId = agent?.session?.id;
       const header = agent?.session?.header;
       if (!agent || !sessionId || header?.parentSession || header?.origin === 'subagent') return;
+      this.rememberSession(sessionId);
       if (result?.isError === true || result?.ok === false) return;
 
       const toolName = String(exec.name ?? '').toLowerCase();
@@ -352,6 +385,7 @@ export class WorkplanService10 {
       const sessionId = agent?.session?.id;
       const header = agent?.session?.header;
       if (!agent || !sessionId || header?.parentSession || header?.origin === 'subagent') return;
+      this.rememberSession(sessionId);
       const plan = this.store.loadBySession(sessionId);
       if (!plan || this.runningRuns.has(plan.planId)) return;
       if (plan.state === 'done' || plan.state === 'cancelled' || plan.state === 'running' || plan.state === 'draft') {
@@ -499,7 +533,9 @@ export class WorkplanService10 {
     try {
       const agent = payload?.agent;
       const parentSession = agent?.session?.header?.parentSession;
-      if (!agent || !parentSession) return;
+      if (!agent) return;
+      if (!parentSession && agent.session?.id) this.rememberSession(agent.session.id);
+      if (!parentSession) return;
 
       let label = '';
       const events = agent.session?.snapshotEvents?.();
@@ -785,6 +821,7 @@ export class WorkplanService10 {
         }
         return next();
       }
+      if (agent?.session?.id) this.rememberSession(agent.session.id);
       await this.maybeAutoPlan(payload);
     } catch (error) {
       this.warn(`Auto trigger failed: ${messageOf(error)}`);
@@ -974,6 +1011,7 @@ export class WorkplanService10 {
     answers: PlanAnswer[],
     agent: Agent,
   ): Promise<{ ok: boolean; error?: string }> {
+    answers = dedupePlanAnswers(answers);
     const block = answers
       .map((item, index) => `A${index + 1}. ${item.question} → ${item.answer}`)
       .join('\n');
@@ -1010,8 +1048,9 @@ export class WorkplanService10 {
     );
     enrichedParts.push(answeredTask);
 
-    const outcome = await planWithModel(enrichedParts.join('\n\n'), this.modelCall(selection, 'high'));
+    const outcome = await planWithModel(enrichedParts.join('\n\n'), this.modelCall(selection, 'high', agent.session?.id));
     if (!outcome.ok || outcome.packages.length === 0) {
+      if (outcome.rawText) this.writeAiDiagnostic(plan, outcome.error, outcome.rawText);
       const why = outcome.error ?? 'The model did not return a usable plan';
       plan.notes.push(`Failed to generate the final blueprint from the answers: ${why}; staying in awaiting confirmation and not forcing the old plan to run`);
       return { ok: false, error: `Failed to generate a plan from the answers: ${why}` };
@@ -1229,6 +1268,42 @@ export class WorkplanService10 {
     };
   }
 
+  async testModel(input: { sessionId: string; agent: Agent }): Promise<{
+    ok: boolean
+    provider?: string
+    model?: string
+    text?: string
+    error?: string
+    durationMs: number
+    sessionId?: string
+  }> {
+    const startedAt = Date.now();
+    const selection = selectionOf(input.agent);
+    if (!selection) {
+      return { ok: false, durationMs: 0, error: 'No model is selected in this conversation' };
+    }
+    const result = await callModel10({
+      ctx: this.ctx,
+      selection,
+      prompt: 'Reply with exactly WORKPLAN_AI_OK and nothing else.',
+      purpose: 'workplan-ai-test',
+      maxTokens: 256,
+      timeoutMs: 30_000,
+      sessionId: input.agent.session?.id ?? input.sessionId,
+    });
+    return {
+      ok: result.ok,
+      provider: selection.provider,
+      model: selection.model,
+      ...(result.text ? { text: result.text.slice(0, 200) } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      durationMs: Date.now() - startedAt,
+      ...(input.agent.session?.id ?? input.sessionId
+        ? { sessionId: input.agent.session?.id ?? input.sessionId }
+        : {}),
+    };
+  }
+
   async useRecommendedDefaults(input: {
     sessionId: string;
     planId: string;
@@ -1261,6 +1336,45 @@ export class WorkplanService10 {
       autoRun: input.autoRun ?? false,
       presetAnswers: answers,
     });
+  }
+
+  async retryBlueprint(input: {
+    sessionId: string;
+    planId: string;
+    agent: Agent;
+    autoRun?: boolean;
+  }): Promise<AskOutcome> {
+    const plan = this.loadPlan(input.sessionId, input.planId);
+    if (!plan) return { ok: false, started: false, answers: [], error: 'Plan not found' };
+    const answers = dedupePlanAnswers(plan.answers ?? []);
+    if (plan.state !== 'awaiting-confirm' || answers.length === 0) {
+      return {
+        ok: false,
+        started: false,
+        answers: answers.map((item) => `${item.question} → ${item.answer}`),
+        error: 'This plan has no confirmed answers waiting for an AI blueprint',
+      };
+    }
+    plan.answers = answers;
+    const rebuilt = await this.rebuildWithAnswers(plan, answers, input.agent);
+    if (!rebuilt.ok) {
+      plan.pendingQuestions = [];
+      plan.clarification = [];
+      plan.notes.push('The answers are saved; use "Build plan" to retry the AI blueprint step');
+      this.store.save(plan);
+      return {
+        ok: false,
+        started: false,
+        answers: answers.map((item) => `${item.question} → ${item.answer}`),
+        ...(rebuilt.error ? { error: rebuilt.error } : {}),
+      };
+    }
+    this.store.save(plan);
+    return {
+      ok: true,
+      started: false,
+      answers: answers.map((item) => `${item.question} → ${item.answer}`),
+    };
   }
 
   async askClarifications(input: {
@@ -1321,7 +1435,7 @@ export class WorkplanService10 {
     }
 
     const answers = resolved.answers;
-    const allAnswers = [...(plan.answers ?? []), ...answers];
+    const allAnswers = dedupePlanAnswers([...(plan.answers ?? []), ...answers]);
     if (resolved.usedFallback && !plan.blueprintPending) {
       plan.answers = allAnswers;
       plan.pendingQuestions = [];
@@ -1343,7 +1457,7 @@ export class WorkplanService10 {
             plan.task,
             plan.deepUnderstanding ?? '',
             answersText,
-            this.modelCall(selection, 'medium'),
+            this.modelCall(selection, 'medium', input.agent.session?.id),
           );
           if (followup.usage) {
             this.chargePlanUsage(plan, usageOf(followup.usage));
@@ -1361,6 +1475,12 @@ export class WorkplanService10 {
         }
       }
       const rebuilt = await this.rebuildWithAnswers(plan, allAnswers, input.agent);
+      if (!rebuilt.ok) {
+        plan.pendingQuestions = [];
+        plan.clarification = [];
+        plan.answers = allAnswers;
+        plan.notes.push('The answers are saved; use "Build plan" to retry the AI blueprint step');
+      }
       this.store.save(plan);
       if (!rebuilt.ok) {
         return {
@@ -1411,7 +1531,7 @@ export class WorkplanService10 {
     if (mode !== 'force' && needsModelReview(triage)) {
       const selection = input.selection ?? selectionOf(input.agent);
       if (selection && this.caps.llm) {
-        const call = this.modelCall(selection, 'low');
+        const call = this.modelCall(selection, 'low', input.agent.session?.id);
         const reviewed = await reviewTriage(text, async (prompt) => {
           const result = await call(prompt, 'plan');
           if (result.usage) {
@@ -1487,7 +1607,7 @@ export class WorkplanService10 {
       }
       textParts.push(`[Current task]\n${text}`);
       const planningText = textParts.length > 1 ? textParts.join('\n\n') : text;
-      const understandCall = this.modelCall(selection, 'high');
+      const understandCall = this.modelCall(selection, 'high', input.agent.session?.id);
       const understood = await understandWithModel(planningText, recon, understandCall);
       if (understood.usage) {
         preUsage = addModelUsage(preUsage, usageOf(understood.usage));
@@ -1712,8 +1832,19 @@ export class WorkplanService10 {
 
   async runPlanFor(input: RunInput10): Promise<RunResult10> {
     if (this.disposed) throw new Error('The plugin is shutting down; start cancelled');
-    const plan = this.loadPlan(input.sessionId, input.planId);
+    let plan = this.loadPlan(input.sessionId, input.planId);
     if (!plan) throw new Error('Plan not found');
+    if (plan.state === 'awaiting-confirm' && plan.blueprintPending === true && (plan.answers ?? []).length > 0) {
+      const rebuilt = await this.retryBlueprint({
+        sessionId: input.sessionId,
+        planId: plan.planId,
+        agent: input.agent,
+        autoRun: false,
+      });
+      if (!rebuilt.ok) throw new Error(rebuilt.error ?? 'The AI could not build the plan from the saved answers');
+      plan = this.loadPlan(input.sessionId, input.planId);
+      if (!plan) throw new Error('Plan not found');
+    }
     if (plan.state === 'cancelled') throw new Error('Plan is cancelled');
     if (plan.state === 'done') {
       const progress = planProgress(plan);
@@ -2231,7 +2362,19 @@ export class WorkplanService10 {
     return path;
   }
 
-  private modelCall(selection: ModelSelection, level: EffortLevel): ModelCall {
+  private writeAiDiagnostic(plan: Plan10, error: string | undefined, rawText: string): void {
+    try {
+      writeFileSync(
+        join(this.store.dir, `${plan.planId}.ai-error.txt`),
+        `When: ${new Date().toISOString()}\nPlan: ${plan.planId}\nError: ${error ?? 'unknown'}\n\n--- raw model response ---\n${rawText}\n`,
+        'utf8',
+      );
+    } catch {
+      // Diagnostics must never block plan generation.
+    }
+  }
+
+  private modelCall(selection: ModelSelection, level: EffortLevel, sessionId?: string): ModelCall {
     return async (prompt) => {
       const supported = await resolveSupportedLevels(selection, this.ctx.llm);
       const planSelection: ModelSelection = {
@@ -2244,7 +2387,8 @@ export class WorkplanService10 {
         selection: planSelection,
         prompt,
         purpose: 'workplan-plan',
-        maxTokens: level === 'low' ? 700 : 8_192,
+        ...(sessionId ? { sessionId } : {}),
+        maxTokens: level === 'low' ? 700 : level === 'medium' ? 16_384 : 32_768,
         timeoutMs: this.config.plannerTimeoutMs,
         expectJson: true,
       });
@@ -2290,6 +2434,12 @@ export class WorkplanService10 {
       return `[Work plan] ${plan.planId} is running (${done}/${total}); call dsh_workplan_run to wait for the final result; do not redo the subtasks.`;
     }
     if (plan.state === 'awaiting-confirm') {
+      if (plan.pendingQuestions.length === 0) {
+        if (plan.blueprintPending === true) {
+          return `[Work plan] ${plan.planId} has saved answers, but the AI still needs to build the work steps. Call dsh_workplan_run to retry blueprint generation now; if it still fails, tell the user to click "Build plan" in the dashboard.`;
+        }
+        return `[Work plan] ${plan.planId} is waiting for confirmation but has no pending questions. Tell the user to click "Build plan" in the dashboard, or call dsh_workplan_run to try building the plan.`;
+      }
       return `[Work plan] ${plan.planId} needs your confirmation first: ${plan.pendingQuestions
         .slice(0, 2)
         .join('; ')}. Call dsh_workplan_run to pop up the native question card; after you answer, it runs to completion and returns the result in the same call.`;
@@ -2419,6 +2569,8 @@ export class WorkplanService10 {
       budgetShort: budgetInfo.budgetShort,
       ...(budgetInfo.recommendedBudget !== undefined ? { recommendedBudget: budgetInfo.recommendedBudget } : {}),
       name: plan.name ?? '',
+      blueprintPending: plan.blueprintPending === true,
+      clarification: plan.clarification ?? [],
       templateId: plan.templateId ?? '',
       phases: plan.phases ?? [],
       gates: plan.gates ?? [],
@@ -3362,6 +3514,16 @@ function addModelUsage(target: ModelUsage | null, incoming: ModelUsage | undefin
     cacheWriteTokens: target.cacheWriteTokens + incoming.cacheWriteTokens,
     estimatedTokens: target.estimatedTokens + incoming.estimatedTokens,
   };
+}
+
+function dedupePlanAnswers(answers: readonly PlanAnswer[]): PlanAnswer[] {
+  const byQuestion = new Map<string, PlanAnswer>();
+  for (const item of answers) {
+    const key = (item.question || item.id || '').trim();
+    if (!key) continue;
+    byQuestion.set(key, { ...item });
+  }
+  return [...byQuestion.values()];
 }
 
 function mergeRequirements(base: readonly Requirement[], answers: readonly PlanAnswer[]): Requirement[] {

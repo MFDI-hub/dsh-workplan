@@ -166,6 +166,7 @@ export async function judgeNode(
     selection,
     prompt: judgePrompt(node, report, deps.cwd, deps.upstreamManifests),
     purpose: 'judge',
+    ...(deps.agent?.session?.id ? { sessionId: deps.agent.session.id } : {}),
     maxTokens: deps.maxTokens ?? (deps.isFinalDeliverable ? 900 : 500),
     timeoutMs: deps.timeoutMs ?? 25_000,
     expectJson: true,

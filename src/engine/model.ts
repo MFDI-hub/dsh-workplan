@@ -28,12 +28,14 @@ export interface CallModelOptions {
   signal?: AbortSignal;
   purpose: string;
   expectJson?: boolean;
+  /** Conversation session id: some providers (OpenCode) require it for request routing. */
+  sessionId?: string;
 }
 
 const BUDGET = {
   tokensDefault: 900,
   tokensFloor: 64,
-  tokensCeiling: 16_384,
+  tokensCeiling: 65_536,
   timeoutDefault: 60_000,
   timeoutFloor: 5_000,
   timeoutCeiling: 600_000,
@@ -199,6 +201,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
         maxTokens,
         signal: controller.signal,
         purpose: options.purpose,
+        ...(options.sessionId ? { sessionId: options.sessionId } : {}),
         ...(options.system ? { system: options.system } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
       };

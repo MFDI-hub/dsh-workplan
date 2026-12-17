@@ -227,6 +227,7 @@ export const PLANNER_PROMPT = [
   '9) Never omit dependency edges: whenever a later package or lane consumes a file produced by an earlier package (or relies on an upstream conclusion), state the earlier 1-based indices in dependsOn / dependsOnLanes (e.g. "dependsOn":[1] or [1,2]); for tasks with a clear sequence, never leave all packages with empty []. If the user asks to "start completely from scratch and not reference old files", all upstream collection/processing packages must be chained to the final delivery package through inputs and dependsOn. Cycles and forward dependencies are forbidden.',
   '10) Ask only when the answer would materially change the final content (at most 3); if the task requirements are clear or ordinary engineering defaults apply, questions must be []. Never ask defensive filler questions (e.g. "how to handle build/test failure", "should code be changed if there is a conflict", "what is the default language", "where is the working directory").',
   '11) For English tasks, write text fields in English and keep JSON keys unchanged.',
+  '12) Your entire reply must be exactly one valid JSON object that starts with { and ends with }. Never return a JSON array at the root. Never wrap the reply in a Markdown code fence and never add commentary before or after the object.',
 ].join('\n');
 
 export function plannerPrompt(task: string, previousError?: string): string {
@@ -513,6 +514,90 @@ function parseQuestions(value: unknown): ClarificationQuestion[] {
   return result;
 }
 
+function balancedJsonObjects(source: string): string[] {
+  const results: string[] = [];
+  for (let start = 0; start < source.length; start += 1) {
+    if (source[start] !== '{') continue;
+    const closers: string[] = ['}'];
+    let inString = false;
+    let escaped = false;
+    for (let index = start + 1; index < source.length; index += 1) {
+      const char = source[index]!;
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') {
+        inString = true;
+        continue;
+      }
+      if (char === '{') {
+        closers.push('}');
+        continue;
+      }
+      if (char === '[') {
+        closers.push(']');
+        continue;
+      }
+      if (char === '}' || char === ']') {
+        if (closers[closers.length - 1] !== char) break;
+        closers.pop();
+        if (closers.length === 0) {
+          results.push(source.slice(start, index + 1));
+          break;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function unwrapPlanCandidate(value: unknown): unknown {
+  let current = value;
+  for (let round = 0; round < 3; round += 1) {
+    if (typeof current === 'string') {
+      const trimmed = current.trim();
+      if (!trimmed.startsWith('{')) break;
+      try {
+        current = JSON.parse(trimmed);
+        continue;
+      } catch {
+        break;
+      }
+    }
+    if (Array.isArray(current) && current.length === 1 && isRecord(current[0])) {
+      current = current[0];
+      continue;
+    }
+    if (isRecord(current) && isRecord(current.plan) && Array.isArray(current.plan.packages)) {
+      current = current.plan;
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
+/** Reasoning models sometimes wrap the real plan object with prose or a trailing JSON array. */
+function preferPlanRoot(text: string, fallback: unknown): unknown {
+  const initial = unwrapPlanCandidate(fallback);
+  if (isRecord(initial) && Array.isArray(initial.packages)) return initial;
+  let chosen: unknown = initial;
+  for (const candidate of balancedJsonObjects(text)) {
+    let value: unknown;
+    try {
+      value = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    value = unwrapPlanCandidate(value);
+    if (isRecord(value) && Array.isArray(value.packages)) chosen = value;
+  }
+  return chosen;
+}
+
 export function parsePlanPayload(text: string): ParseResult<PlanPayload> {
   const json = extractJson(text);
   if (!json) return { ok: false, error: 'No JSON object found', detail: [] };
@@ -523,10 +608,21 @@ export function parsePlanPayload(text: string): ParseResult<PlanPayload> {
   } catch (error) {
     return { ok: false, error: `JSON parse failed: ${error instanceof Error ? error.message : String(error)}`, detail: [] };
   }
+  raw = preferPlanRoot(text, raw);
+  let packagesOnlyArray = false;
+  if (Array.isArray(raw)) {
+    const looksLikePackages =
+      raw.length > 0 &&
+      raw.every(isRecord) &&
+      raw.every((item) => Boolean(textOf(item.title) || textOf(item.deliverable)));
+    if (!looksLikePackages) return { ok: false, error: 'The JSON root must be an object', detail: [] };
+    packagesOnlyArray = true;
+    raw = { intent: '', requirements: [], assumptions: [], questions: [], packages: raw };
+  }
   if (!isRecord(raw)) return { ok: false, error: 'The JSON root must be an object', detail: [] };
 
   const warnings: string[] = [];
-  const requirements = parseRequirements(raw.requirements, warnings);
+  let requirements = parseRequirements(raw.requirements, warnings);
   const requirementIds = new Set(requirements.map((item) => item.id));
 
   const list = Array.isArray(raw.packages) ? raw.packages : [];
@@ -552,6 +648,18 @@ export function parsePlanPayload(text: string): ParseResult<PlanPayload> {
     const key = pkg.deliverable.trim();
     if (seen.has(key)) return { ok: false, error: `Duplicate package artifact: ${key}`, detail: [] };
     seen.add(key);
+  }
+
+  if (packagesOnlyArray && requirements.length === 0) {
+    requirements = packages.map((pkg, index) => ({
+      id: 'R' + (index + 1),
+      text: (pkg.title || pkg.deliverable).slice(0, 200),
+      source: 'user' as const,
+    }));
+    packages.forEach((pkg, index) => {
+      if (pkg.covers.length === 0) pkg.covers.push('R' + (index + 1));
+    });
+    warnings.push('The model returned only a package array; requirements were derived from the package titles');
   }
 
   const covered = new Set<string>();
@@ -583,6 +691,8 @@ export interface PlanModelOutcome {
   missingRequirements: string[];
   usage?: ModelCallResult['usage'];
   error?: string;
+  /** Raw model text on a failed parse, kept for diagnostics only; never shown as the error. */
+  rawText?: string;
 }
 
 function emptyUsage(): NonNullable<ModelCallResult['usage']> {
@@ -632,6 +742,7 @@ export async function planWithModel(task: string, call: ModelCall): Promise<Plan
       missingRequirements: [],
       usage,
       error: first.error ?? 'model unavailable',
+      ...(first.text ? { rawText: first.text } : {}),
     };
   }
   const parsed = parsePlanPayload(first.text);
@@ -650,6 +761,7 @@ export async function planWithModel(task: string, call: ModelCall): Promise<Plan
         missingRequirements: [],
         usage,
         error: retry.error ?? parsed.error,
+        ...(retry.text || first.text ? { rawText: retry.text || first.text } : {}),
       };
     }
     const second = parsePlanPayload(retry.text);
@@ -665,6 +777,7 @@ export async function planWithModel(task: string, call: ModelCall): Promise<Plan
         missingRequirements: [],
         usage,
         error: second.error,
+        ...(retry.text ? { rawText: retry.text } : {}),
       };
     }
     return toOutcome(second.value, usage);

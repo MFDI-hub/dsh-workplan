@@ -498,8 +498,17 @@ interface PlanNodeView {
 }
 
 interface PlanAnswerView {
+  id?: string
   question: string
   answer: string
+}
+
+interface ClarificationQuestionView {
+  id: string
+  question: string
+  whyMatters?: string
+  options: string[]
+  default?: string
 }
 
 interface ChecklistItemView {
@@ -568,6 +577,8 @@ interface PlanDetailView {
   summary: string
   pendingQuestions: string[]
   answers: PlanAnswerView[]
+  clarification?: ClarificationQuestionView[]
+  blueprintPending?: boolean
   assumptions: string[]
   requirements: Array<{ id: string; text: string }>
   notes: string[]
@@ -771,11 +782,29 @@ function decisionViewOf(entry: Record<string, unknown>): { at: number; nodeId: s
   }
 }
 
+function clarificationOf(raw: unknown): ClarificationQuestionView[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(isRecord)
+    .map((item, index) => ({
+      id: textOf(item.id) || 'q' + (index + 1),
+      question: textOf(item.question),
+      ...(textOf(item.whyMatters) ? { whyMatters: textOf(item.whyMatters) } : {}),
+      options: stringListOf(item.options),
+      ...(textOf(item.default) ? { default: textOf(item.default) } : {}),
+    }))
+    .filter((item) => item.question)
+}
+
 function answersOf(plan: Record<string, unknown>, notes: readonly string[]): PlanAnswerView[] {
   const structured = Array.isArray(plan.answers)
     ? plan.answers
         .filter(isRecord)
-        .map((item) => ({ question: textOf(item.question), answer: textOf(item.answer) }))
+        .map((item) => ({
+          ...(textOf(item.id) ? { id: textOf(item.id) } : {}),
+          question: textOf(item.question),
+          answer: textOf(item.answer),
+        }))
         .filter((item) => item.question && item.answer)
     : []
   if (structured.length > 0) return structured
@@ -895,6 +924,8 @@ function normalizeDetail(raw: unknown): PlanDetailView | null {
     summary: textOf(plan.summary).slice(0, 500),
     pendingQuestions: stringListOf(plan.pendingQuestions),
     answers: answersOf(plan, notes),
+    clarification: clarificationOf(plan.clarification),
+    blueprintPending: plan.blueprintPending === true,
     assumptions: stringListOf(plan.assumptions),
     requirements: Array.isArray(plan.requirements)
       ? plan.requirements.filter(isRecord).map((item) => ({ id: textOf(item.id), text: textOf(item.text) }))
@@ -1036,6 +1067,9 @@ function primaryActionOf(detail: PlanDetailView): PrimaryAction | null {
     case 'blocked':
       return { label: LOCALE.zh.retryStep ?? 'Retry failed steps', action: 'resume', tone: 'primary', help: 'Only retry failed steps; completed work is not rerun.' }
     case 'awaiting-confirm':
+      if (detail.blueprintPending === true && (detail.answers ?? []).length > 0) {
+        return { label: 'Build plan', action: 'retry_blueprint', tone: 'primary', help: 'Your answers are saved; click to ask the AI to build the work steps from them.' }
+      }
       if (detail.pendingQuestions.length > 0) {
         return { label: 'Use recommended defaults', action: 'use_defaults', tone: 'primary', help: 'Continue with the recommended answers for these questions; you can still edit the plan later.' }
       }
@@ -1709,6 +1743,7 @@ function TaskTitle(props: { text: string }): any {
 }
 
 function primaryButtonIcon(action: string): string {
+  if (action === 'retry_blueprint') return 'spark'
   if (action === 'use_defaults') return 'spark'
   if (action === 'copy') return 'copy'
   if (action === 'reject') return 'cancel'
@@ -2782,7 +2817,7 @@ function NewPlanDialog(props: {
         ? h(
             'div',
             { className: 'wp-tab-panel', role: 'tabpanel' },
-            h('p', { className: 'wp-modal-body' }, 'Describe what should be done. After creation its phases become tabs you can review.'),
+            h('p', { className: 'wp-modal-body' }, 'Describe what should be done. The AI asks a few questions first — answer them right on the task. Its phases become tabs you can review.'),
             h('textarea', {
               rows: 6,
               value: task,
@@ -2833,6 +2868,12 @@ function NewPlanDialog(props: {
               ),
             ),
           ),
+      h(
+        'div',
+        { className: 'wp-modal-chat-hint' },
+        h(Icon, { name: 'spark', size: 14 }),
+        h('span', null, 'Uses the AI and context of your current conversation. Answer its questions right here or in chat.'),
+      ),
       h(
         'div',
         { className: 'wp-modal-actions' },
@@ -3531,6 +3572,8 @@ function TaskHeader(props: {
   const running = runningNodes(detail)
   const blocked = blockedNodes(detail)
   const pendingQuestions = detail.pendingQuestions ?? []
+  const awaitingBuild = detail.state === 'awaiting-confirm' && detail.blueprintPending === true && (detail.answers ?? []).length > 0
+  const headerHint = awaitingBuild ? 'Your answers are saved; the AI still needs to turn them into work steps.' : meta.hint
   const offline = detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled'
   return h(
     'section',
@@ -3553,7 +3596,7 @@ function TaskHeader(props: {
             offline ? h('span', { className: 'wp-tag' }, 'Session offline') : null,
           ),
           h(TaskTitle, { key: detail.planId, text: shortTask(detail.task) }),
-          h('p', { className: 'wp-hero-hint' }, meta.hint),
+          h('p', { className: 'wp-hero-hint' }, headerHint),
           h(
             'div',
             { className: 'wp-task-head-meta' },
@@ -3695,13 +3738,64 @@ function TaskRequirementSection(props: {
   t: TranslateFn
   busy: boolean
   onAction: (action: string) => void
+  onAnswerQuestions?: (answers: PlanAnswerView[]) => void
+  onRetryBlueprint?: () => void
 }): any {
+  const React = ReactImpl!
   const detail = props.detail
   const requirements = detail.requirements ?? []
-  const questions = detail.pendingQuestions ?? []
+  const pending = detail.pendingQuestions ?? []
   const answers = detail.answers ?? []
-  if (requirements.length === 0 && questions.length === 0 && answers.length === 0) return null
-  const canDefault = detail.state === 'awaiting-confirm' && questions.length > 0
+  const clar = detail.clarification ?? []
+  const [texts, setTexts] = React.useState<Record<string, string>>({})
+
+  const pendingKey = pending.join('|')
+  React.useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const item of clar) next[item.id] = item.default ?? item.options?.[0] ?? ''
+    setTexts(next)
+  }, [detail.planId, pendingKey])
+
+  if (requirements.length === 0 && pending.length === 0 && answers.length === 0) return null
+
+  const baseQuestions = clar.length > 0
+    ? clar.map((item, index) => ({
+        id: item.id || 'q' + (index + 1),
+        question: item.question,
+        whyMatters: item.whyMatters ?? '',
+        options: item.options ?? [],
+        defaultValue: item.default ?? item.options?.[0] ?? '',
+      }))
+    : pending.map((question, index) => ({
+        id: 'q' + (index + 1),
+        question,
+        whyMatters: '',
+        options: [] as string[],
+        defaultValue: '',
+      }))
+  const filteredQuestions = pending.length > 0
+    ? baseQuestions.filter((item) => pending.includes(item.question))
+    : []
+  const questions = pending.length > 0
+    ? (filteredQuestions.length > 0 ? filteredQuestions : baseQuestions)
+    : []
+  const canRetry = detail.state === 'awaiting-confirm' && detail.blueprintPending === true && answers.length > 0
+  const showForm = questions.length > 0 && !canRetry
+  const answersReady = questions.every((item) => Boolean((texts[item.id] ?? item.defaultValue).trim()))
+
+  const shownAnswers: PlanAnswerView[] = []
+  const answerIndex = new Map<string, number>()
+  for (const item of answers) {
+    const key = (item.question || item.id || '').trim()
+    if (!key) continue
+    const existing = answerIndex.get(key)
+    if (existing !== undefined) shownAnswers[existing] = item
+    else {
+      answerIndex.set(key, shownAnswers.length)
+      shownAnswers.push(item)
+    }
+  }
+
   return h(
     TaskPhaseSection,
     { title: 'Requirements', ...(requirements.length > 0 ? { hint: requirements.length + ' items' } : {}) },
@@ -3719,29 +3813,138 @@ function TaskRequirementSection(props: {
           ),
         )
       : null,
-    questions.length > 0
+    canRetry
+      ? h(
+          'div',
+          { className: 'wp-callout tone-warn', role: 'status' },
+          h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'The AI still needs to build this task'),
+          h('p', { className: 'wp-callout-text' }, 'Your answers are saved. Generate the work steps from them without answering again.'),
+          ...[...(detail.notes ?? [])]
+            .reverse()
+            .filter((note) => /Failed to generate|truncated|MissingSessionID/.test(note))
+            .slice(0, 1)
+            .map((note) =>
+              h(
+                'p',
+                { className: 'wp-callout-text wp-ai-error' },
+                'Last AI error: ' + (note.split('; staying')[0] ?? note).replace(/^Failed to generate the final blueprint from the answers: /, '').slice(0, 400),
+              ),
+            ),
+          h(
+            'div',
+            { className: 'wp-callout-actions' },
+            h(
+              Button,
+              {
+                variant: 'primary',
+                icon: 'spark',
+                disabled: props.busy,
+                busy: props.busy,
+                onClick: () => {
+                  if (props.onRetryBlueprint) props.onRetryBlueprint()
+                  else props.onAction('retry_blueprint')
+                },
+              },
+              props.busy ? 'Building…' : 'Build plan',
+            ),
+          ),
+          h('div', { className: 'wp-callout-hint' }, 'This uses the AI model of the conversation this task belongs to.'),
+        )
+      : null,
+    showForm
       ? h(
           'div',
           { className: 'wp-callout tone-warn', role: 'status' },
           h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Questions that need your answer'),
-          h('ul', { className: 'wp-questions' }, ...questions.map((question, index) => h('li', { key: index }, question))),
+          h(
+            'div',
+            { className: 'wp-answer-list' },
+            ...questions.map((question) => {
+              const current = texts[question.id] ?? question.defaultValue
+              const customText = question.options.includes(current) ? '' : current
+              const update = (value: string): void => setTexts((previous) => ({ ...previous, [question.id]: value }))
+              return h(
+                'div',
+                { key: question.id, className: 'wp-answer-item' },
+                h('div', { className: 'wp-answer-question' }, question.question),
+                question.whyMatters ? h('div', { className: 'wp-answer-why' }, question.whyMatters) : null,
+                question.options.length > 0
+                  ? h(
+                      'div',
+                      { className: 'wp-answer-options', role: 'group', 'aria-label': question.question },
+                      ...question.options.map((option) =>
+                        h(
+                          'button',
+                          {
+                            key: option,
+                            type: 'button',
+                            className: 'wp-answer-option' + (current === option ? ' is-active' : ''),
+                            'aria-pressed': current === option,
+                            disabled: props.busy,
+                            onClick: () => update(option),
+                          },
+                          h(Icon, { name: current === option ? 'check' : 'circle', size: 13 }),
+                          h('span', null, option),
+                        ),
+                      ),
+                    )
+                  : null,
+                h('input', {
+                  type: 'text',
+                  className: 'wp-answer-input',
+                  value: customText,
+                  disabled: props.busy,
+                  'aria-label': question.question,
+                  placeholder: question.options.length > 0 ? 'Or type your own answer' : 'Type your answer',
+                  onChange: (event: any) => update(event.target.value),
+                }),
+              )
+            }),
+          ),
           h(
             'div',
             { className: 'wp-callout-actions' },
-            canDefault
-              ? h(Button, { variant: 'primary', icon: 'spark', disabled: props.busy, onClick: () => props.onAction('use_defaults') }, 'Use recommended defaults')
-              : null,
-            h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion')),
+            h(
+              Button,
+              {
+                variant: 'primary',
+                icon: 'spark',
+                disabled: props.busy || !answersReady,
+                busy: props.busy,
+                onClick: () => {
+                  if (!props.onAnswerQuestions) return
+                  props.onAnswerQuestions(
+                    questions.map((item) => ({
+                      id: item.id,
+                      question: item.question,
+                      answer: (texts[item.id] ?? item.defaultValue).trim(),
+                    })),
+                  )
+                },
+              },
+              props.busy ? 'Building…' : 'Continue with my answers',
+            ),
+            h(
+              Button,
+              {
+                variant: 'outline',
+                icon: 'spark',
+                disabled: props.busy,
+                onClick: () => props.onAction('use_defaults'),
+              },
+              'Use recommended defaults',
+            ),
+            h(Button, { variant: 'ghost', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion')),
           ),
-          h('div', { className: 'wp-callout-hint' }, 'Answer in the conversation, or continue with the recommended answers.'),
+          h('div', { className: 'wp-callout-hint' }, 'The AI builds the task steps right after you answer. You can also answer in the chat.'),
         )
       : null,
-    answers.length > 0
+    shownAnswers.length > 0
       ? h(
           'div',
           { className: 'wp-confirmed' },
           h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Confirmed scope'),
-          ...answers.map((item, index) =>
+          ...shownAnswers.map((item, index) =>
             h('div', { key: index, className: 'wp-confirmed-item' }, item.question + ' → ' + item.answer),
           ),
         )
@@ -4028,6 +4231,8 @@ function TaskPhasePanel(props: {
   onBudget: () => void
   onCopy: (text: string, okText: string) => void
   onOpenArtifact: (path: string) => void
+  onAnswerQuestions?: (answers: PlanAnswerView[]) => void
+  onRetryBlueprint?: () => void
   techOpen: boolean
 }): any {
   const detail = props.detail
@@ -4090,6 +4295,8 @@ function TaskPhasePanel(props: {
         t: props.t,
         busy: props.busy,
         onAction: props.onAction,
+        ...(props.onAnswerQuestions ? { onAnswerQuestions: props.onAnswerQuestions } : {}),
+        ...(props.onRetryBlueprint ? { onRetryBlueprint: props.onRetryBlueprint } : {}),
       }),
     )
   }
@@ -4369,7 +4576,34 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
     } catch (caught) {
       const message = caught instanceof Error && caught.message && !/^HTTP \d+/.test(caught.message) ? caught.message : props.t('actionFail')
       showToast('err', message)
+      await loadList()
+      await loadDetail(detail.planId)
     } finally {
+      setBusy(false)
+    }
+  }
+
+  const answerQuestions = async (items: PlanAnswerView[]): Promise<void> => {
+    if (!detail) return
+    setBusy(true)
+    try {
+      const url =
+        CONTROL_ENDPOINT +
+        '?action=answer&planId=' +
+        encodeURIComponent(detail.planId) +
+        '&answers=' +
+        encodeURIComponent(JSON.stringify(items))
+      await requestJson(url, { method: 'POST' })
+      showToast('ok', 'Answers saved. The AI is building the task steps.')
+    } catch (caught) {
+      const message =
+        caught instanceof Error && caught.message && !/^HTTP \d+/.test(caught.message)
+          ? caught.message
+          : props.t('actionFail')
+      showToast('err', message)
+    } finally {
+      await loadList()
+      await loadDetail(detail.planId)
       setBusy(false)
     }
   }
@@ -4434,12 +4668,10 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
   const createPlan = async (task: string, templateId?: string): Promise<boolean> => {
     const text = task.trim()
     if (!text) return false
-    const sessionId = rows.find((row) => row.sessionId && row.sessionOnline !== false)?.sessionId ?? ''
     setBusy(true)
     try {
-      let base = CONTROL_ENDPOINT + '?action=create&task=' + encodeURIComponent(text)
-      if (templateId) base = base + '&template=' + encodeURIComponent(templateId)
-      const url = sessionId ? base + '&sessionId=' + encodeURIComponent(sessionId) : base
+      let url = CONTROL_ENDPOINT + '?action=create&task=' + encodeURIComponent(text)
+      if (templateId) url = url + '&template=' + encodeURIComponent(templateId)
       const result = await requestJson(url, { method: 'POST' })
       const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : ''
       showToast('ok', note || 'Plan created; waiting for your approval')
@@ -4745,6 +4977,8 @@ function Dashboard(props: { t: TranslateFn; onHome?: () => void }): any {
                             onBudget: () => setBudgetOpen(true),
                             onCopy: (text: string, okText: string) => { void copyText(text, okText) },
                             onOpenArtifact: (path: string) => setArtifactPath(path),
+                            onAnswerQuestions: (answers: PlanAnswerView[]) => { void answerQuestions(answers) },
+                            onRetryBlueprint: () => { void perform('retry_blueprint') },
                             techOpen,
                           })
                         : h(
@@ -5451,7 +5685,7 @@ body[data-ds-dark-theme] .wp-sidebar-icon.is-plain { background: var(--dsw-alias
 .wp-task-head .wp-state-orb { flex: none; }
 
 @media (max-width: 760px) {
-  .wp-chat-btn { display: none; }
+  .wp-chat-btn .wp-btn-label { display: none; }
   .wp-statebar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
   .wp-statebar-label { display: none; }
   .wp-statechip { flex: 0 0 auto; }
@@ -5469,6 +5703,24 @@ body[data-ds-dark-theme] .wp-sidebar-icon.is-plain { background: var(--dsw-alias
   .wp-structure-main { flex-direction: column; gap: 2px; }
   .wp-structure-meta { text-align: left; }
 }
+
+/* In-panel AI answers */
+
+.wp-modal-chat-hint { display: flex; align-items: flex-start; gap: 7px; margin: 10px 0 4px; font-size: 12px; line-height: 1.45; color: var(--wp-text-3); }
+.wp-modal-chat-hint .wp-icon { flex: none; margin-top: 1px; }
+.wp-answer-list { display: flex; flex-direction: column; gap: 12px; margin: 8px 0; }
+.wp-answer-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 11px; border: 1px solid var(--wp-border); border-radius: 14px; background: var(--wp-surface); }
+.wp-answer-question { font-size: 13px; font-weight: 750; color: var(--wp-text); line-height: 1.4; }
+.wp-answer-why { font-size: 12px; line-height: 1.4; color: var(--wp-text-3); }
+.wp-answer-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.wp-answer-option { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 7px 10px; border: 1px solid var(--wp-border); border-radius: 10px; background: var(--wp-surface-2); color: var(--wp-text-2); font: inherit; font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer; }
+.wp-answer-option:hover { border-color: var(--wp-border-strong); }
+.wp-answer-option.is-active { border-color: var(--wp-accent); background: var(--wp-accent-weak); color: var(--wp-text); box-shadow: 0 0 0 1px var(--wp-accent); }
+.wp-answer-option:disabled { opacity: .6; cursor: default; }
+.wp-answer-option span { overflow-wrap: anywhere; }
+.wp-answer-input { width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid var(--wp-border); border-radius: 10px; background: var(--wp-surface); color: var(--wp-text); font: inherit; font-size: 12.5px; outline: none; }
+.wp-answer-input:focus { border-color: var(--wp-accent); box-shadow: 0 0 0 2px var(--wp-accent-weak); }
+.wp-callout-actions .wp-btn { flex-wrap: wrap; }
 `;
 
 function injectStyles(): () => void {

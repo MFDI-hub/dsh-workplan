@@ -113,6 +113,29 @@ test('Parsing: difficulty=5 with low effort is self-contradictory and is automat
   assert.ok(result.value.warnings.some((item) => item.includes('difficulty=5')))
 })
 
+test('Parsing: a trailing JSON array after the plan object does not turn the root into an array', () => {
+  const result = parsePlanPayload(payload() + '\n\nQuestions to ignore: []')
+  assert.equal(result.ok, true)
+  assert.equal(result.value.packages.length, 1)
+})
+
+test('Parsing: a packages-only JSON array is accepted with requirements derived from the package titles', () => {
+  const result = parsePlanPayload(JSON.stringify([
+    packageOf({ covers: [], title: 'First package' }),
+    packageOf({ covers: [], title: 'Second package', deliverable: 'out/b.md' }),
+  ]))
+  assert.equal(result.ok, true)
+  assert.equal(result.value.packages.length, 2)
+  assert.deepEqual(result.value.requirements.map((item) => item.id), ['R1', 'R2'])
+  assert.ok(result.value.warnings.some((item) => item.includes('package array')))
+})
+
+test('Parsing: a plan wrapped in prose and a single-element array is unwrapped to the object root', () => {
+  const result = parsePlanPayload('Here is the plan:\n```json\n[' + payload() + ']\n```\nDone.')
+  assert.equal(result.ok, true)
+  assert.equal(result.value.intent, 'Goal')
+})
+
 test('Preflight: only future dates + forecast semantics trigger a forecast-detail question; ordinary future tasks do not get extra questions forced on them', () => {
   const now = Date.UTC(2026, 11, 12)
   const forecast = preflightQuestions('Predict the trend for 2026-12-20', now)
