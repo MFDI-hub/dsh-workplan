@@ -1,12 +1,12 @@
-// 11.5.0 自适应 DAG 调度器（全链路 429 原地热唤醒 + 严格归并崩溃拦截 + 冲突可修补 + 结构损坏自检）。
+// 11.5.0 adaptive DAG scheduler (end-to-end 429 in-place hot wake + strict merge crash interception + repairable conflicts + structural corruption self-check).
 //
-// 创新要点：
-//   1) 限流/网络波动（rate_limit / transient）：
-//        - 普通叶节点与归并补齐子代理均优先通过 continueChild 原地唤醒同会话收尾（绝不跳过崩溃直接判完成，也消除 ⊖ 残影）；
-//        - 绝不扣减质量返修次数，绝不调用 escalate() 误升推理档；
-//        - 乘性降并发（effectiveCapacity = max(1, floor(c/2))）+ 可取消指数退避；
-//   2) 归并冲突（conflicts）与结构损坏（detectDeliverableCorruption）均纳入修补闭环，修通后直通跨产物信息守恒终审；
-//   3) 终局返回完整成品摘要 deliverables，主代理一步交付给用户，不再原地空转。
+// Innovation highlights:
+//   1) Rate limiting / network fluctuation (rate_limit / transient):
+//        - Both ordinary leaf nodes and merge-repair subagents preferentially wake the same session in place via continueChild to finish (never skip a crash and mark it done, and eliminate the ⊖ ghost);
+//        - Never deduct quality repair attempts, and never call escalate() to wrongly raise the reasoning effort;
+//        - Multiplicative concurrency reduction (effectiveCapacity = max(1, floor(c/2))) + cancellable exponential backoff;
+//   2) Merge conflicts and structural corruption (detectDeliverableCorruption) are both included in the repair loop; once fixed, they go straight to the cross-artifact information-conservation final review;
+//   3) The final result returns the complete deliverable summary, so the main agent delivers it to the user in one step instead of spinning in place.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
@@ -49,7 +49,7 @@ export interface SchedulerDeps {
   merge: MergeRunner;
   ledger: Ledger10;
   capacity: number;
-  /** 动态查询宿主实时可用槽位（结合 DSH 0.3.0-rc.1 capacityOf） */
+  /** Dynamically query the host's real-time available slots (integrated with DSH 0.3.0-rc.1 capacityOf) */
   getCapacity?: () => number;
   maxAttempts?: number;
   rateLimitRetries?: number;
@@ -62,7 +62,7 @@ export interface SchedulerDeps {
   signal?: AbortSignal;
   brief?: (node: WorkNode, gaps: readonly string[], attempt: number) => string;
   deliverableGaps?: (node: WorkNode) => string[];
-  /** 11.4.0 节点完工回调：0 Token 提取产物 ArtifactManifest 注入全链路账本 */
+  /** 11.4.0 node-completion callback: extract the ArtifactManifest at 0 tokens and inject it into the end-to-end ledger */
   onNodeCompleted?: (node: WorkNode) => void;
   onEvent?: (entry: DecisionLogEntry) => void;
   persist?: () => void;
@@ -150,7 +150,7 @@ function failureOf(
   return {
     code,
     message,
-    publicMessage: `${node.id} ${node.title}：${message}`,
+    publicMessage: `${node.id} ${node.title}: ${message}`,
     retryable: gaps.length > 0 || kind === 'rate_limit' || kind === 'transient',
     kind,
   };
@@ -171,27 +171,27 @@ function blockedReport(reason: string): NodeReport {
 
 function defaultBrief(node: WorkNode, gaps: readonly string[], attempt: number): string {
   const lines = [
-    `【你的子任务】${node.id} ${node.title}`,
-    '【目标】',
+    `[Your Subtask] ${node.id} ${node.title}`,
+    '[Goal]',
     node.goal,
-    '【主产物】',
+    '[Primary Artifact]',
     node.deliverable,
-    '【验收标准】',
+    '[Acceptance Criteria]',
     ...node.acceptance.map((item) => `${item.id} ${item.text}`),
-    '【纪律】',
-    node.readOnly ? '只读：不许创建/修改/删除任何文件。' : '可写：只改本任务声明的产物。',
-    '干完后调用 dsh_workplan_report(action="done", nonce=暗号) 主动交卷。',
-    `【暗号】${node.nonce}`,
+    '[Discipline]',
+    node.readOnly ? 'Read-only: do not create, modify, or delete any files.' : 'Writable: modify only the artifacts declared for this task.',
+    'When finished, call dsh_workplan_report(action="done", nonce=<nonce>) to submit proactively.',
+    `[Nonce] ${node.nonce}`,
   ];
   if (gaps.length > 0) {
-    lines.push('【上一轮缺口】');
+    lines.push('[Gaps from Previous Round]');
     lines.push(...gaps.slice(0, 6));
   }
-  if (attempt > 1) lines.push(`【第 ${attempt} 次尝试】`);
+  if (attempt > 1) lines.push(`[Attempt ${attempt}]`);
   return lines.join('\n');
 }
 
-/** 判定当前节点是否为全图最终交付汇节点（非并行子车道、无任何下游依赖、且存在已完成上游产出） */
+/** Determine whether this node is the final deliverable sink of the whole graph (not a parallel child lane, no downstream dependents, and at least one completed upstream result exists) */
 export function isFinalDeliverableNode(plan: Plan10, node: WorkNode): boolean {
   if (node.kind === 'lane') return false;
   const selfOrParent = node.parentId ?? node.id;
@@ -244,18 +244,18 @@ function summarize(plan: Plan10): RunSummary10 {
   const blocked = plan.nodes.filter((node) => node.state === 'blocked').map((node) => node.id);
   const waiting = plan.nodes.filter((node) => node.state === 'waiting').map((node) => node.id);
   const parts: string[] = [];
-  if (plan.state === 'done') parts.push('全部节点通过核验与归并');
-  else if (plan.state === 'paused') parts.push('预算不足或已取消，计划暂停');
-  else parts.push(`未全部完成：${done}/${total}`);
-  if (blocked.length > 0) parts.push(`自身失败：${blocked.slice(0, 6).join('、')}`);
-  if (waiting.length > 0) parts.push(`在等上游：${waiting.slice(0, 6).join('、')}`);
+  if (plan.state === 'done') parts.push('All nodes passed verification and merge');
+  else if (plan.state === 'paused') parts.push('Insufficient budget or cancelled; plan paused');
+  else parts.push(`Not all complete: ${done}/${total}`);
+  if (blocked.length > 0) parts.push(`Own failures: ${blocked.slice(0, 6).join(', ')}`);
+  if (waiting.length > 0) parts.push(`Waiting on upstream: ${waiting.slice(0, 6).join(', ')}`);
   return {
     state: plan.state,
     done,
     total,
     blocked,
     waiting,
-    summary: parts.join('；'),
+    summary: parts.join('; '),
     usage: { ...plan.usage },
     deliverables: collectDeliverables(plan),
   };
@@ -291,13 +291,13 @@ function markBlocked(
   }
   markWaitingDownstream(plan, node.id, failure.publicMessage);
   record(plan, deps, 'stop', node.id, failure.publicMessage, {
-    gaps: gaps.slice(0, 3).join('；'),
+    gaps: gaps.slice(0, 3).join('; '),
     kind: failure.kind ?? 'quality_gap',
   });
   persist(deps);
 }
 
-/** AIMD 拥堵控制器：遇 429 限流立即乘性减半并发，无拥堵时逐步加性恢复 */
+/** AIMD congestion controller: halve concurrency multiplicatively on 429 rate limits, and recover additively when there is no congestion */
 class CongestionController {
   current: number;
   readonly max: number;
@@ -324,16 +324,16 @@ class CongestionController {
 
 function buildTransientResumePrompt(node: WorkNode): string {
   return [
-    '刚才遇到上游限流或网络波动导致中断，你之前读过的文件和已完成修改均保留在当前会话中。',
-    `请直接延续当前进度完成自检并确认主产物「${node.deliverable}」无误，无需从头重做已完成工作。`,
-    `完成后请主动调用 dsh_workplan_report(action="done", nonce="${node.nonce}") 正式交卷结项。`,
+    'An upstream rate limit or network fluctuation interrupted the previous attempt. All files you read and all completed edits remain in the current session.',
+    `Please continue directly from your current progress, run a self-check, and confirm the primary artifact "${node.deliverable}" is correct. No need to redo completed work from scratch.`,
+    `When finished, proactively call dsh_workplan_report(action="done", nonce="${node.nonce}") to formally submit and close the task.`,
   ].join('\n');
 }
 
 function buildMergeTransientResumePrompt(node: WorkNode, gaps: readonly string[]): string {
   return [
-    `刚才在归并补齐「${node.deliverable}」时遇到上游限流或网络波动中断，你之前的修改仍在当前对话中。`,
-    `请确认待修补项（${gaps.slice(0, 4).join('；')}）已妥善落盘并无重复/损坏，然后立即调用 dsh_workplan_report(action="done", nonce="${node.nonce}") 正式交卷。`,
+    `An upstream rate limit or network fluctuation interrupted the previous merge repair of "${node.deliverable}". Your earlier edits remain in the current conversation.`,
+    `Confirm that the items to repair (${gaps.slice(0, 4).join('; ')}) are properly written to disk with no duplicates or corruption, then immediately call dsh_workplan_report(action="done", nonce="${node.nonce}") to submit.`,
   ].join('\n');
 }
 
@@ -347,7 +347,7 @@ async function runLeaf(
 ): Promise<void> {
   const isFinal = isFinalDeliverableNode(plan, node);
   const baseMaxAttempts = Math.max(1, Math.floor(deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
-  // 最终汇节点开启“严审原地补齐”：1 次初版 + 最多 2 轮原地热续跑
+  // Final sink nodes get "strict review and in-place completion": 1 initial version + up to 2 in-place hot resume rounds
   const maxAttempts = isFinal && !plan.economyMode && plan.qualityMode !== 'economy'
     ? Math.max(baseMaxAttempts, 3)
     : baseMaxAttempts;
@@ -356,11 +356,11 @@ async function runLeaf(
   node.attempts += 1;
 
   if (!setNodeState(node, 'running') && node.state !== 'running') {
-    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', `无法从 ${node.state} 进入 running`, [], 'fatal'), []);
+    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', `Unable to enter running from ${node.state}`, [], 'fatal'), []);
     return;
   }
   persist(deps);
-  record(plan, deps, 'dispatch', node.id, `第 ${node.attempts} 次派活`, {
+  record(plan, deps, 'dispatch', node.id, `Dispatch attempt ${node.attempts}`, {
     attempt: node.attempts,
     effort: node.effort,
   });
@@ -376,7 +376,7 @@ async function runLeaf(
   while (qualityAttempt <= maxAttempts) {
     if (isAborted(signal)) {
       deps.ledger.settle(reserved, {}, node);
-      setPlanState(plan, 'paused', '收到取消信号');
+      setPlanState(plan, 'paused', 'Cancellation signal received');
       return;
     }
 
@@ -388,7 +388,7 @@ async function runLeaf(
         result = await deps.executor.continueChild(hot.childId, node, hot.prompt, hot.nextEffort, signal);
       } catch (error) {
         result = {
-          report: blockedReport(`热续跑异常：${describe(error)}`),
+          report: blockedReport(`Hot resume error: ${describe(error)}`),
           usage: {},
           error: describe(error),
           failureKind: 'transient',
@@ -403,7 +403,7 @@ async function runLeaf(
         result = await deps.executor.run(node, brief, signal);
       } catch (error) {
         result = {
-          report: blockedReport(`执行异常：${describe(error)}`),
+          report: blockedReport(`Execution error: ${describe(error)}`),
           usage: {},
           error: describe(error),
           failureKind: 'transient',
@@ -415,7 +415,7 @@ async function runLeaf(
     node.report = result.report;
     if (node.readOnly && Array.isArray(result.writes)) node.workspaceWrites = result.writes;
 
-    // 1) 限流或网络拥堵：绝不扣质量返修、绝不升档，乘性降并发 + 指数退避 + 原地热唤醒同会话收尾
+    // 1) Rate limiting or network congestion: never deduct a quality repair, never escalate; reduce concurrency multiplicatively + exponential backoff + in-place hot wake of the same session to finish
     const isCongested = result.failureKind === 'rate_limit' || result.failureKind === 'transient';
     if (result.error && isCongested) {
       const nextCap = congestion.onCongestion();
@@ -438,9 +438,9 @@ async function runLeaf(
           deps,
           'repair',
           node.id,
-          `遇到 ${result.failureKind === 'rate_limit' ? '429限流' : '网络波动'}，降速并等待重试（${
-            canHotResume ? '原地热唤醒同一子会话，不升档' : '不升档'
-          }）`,
+          `Encountered ${result.failureKind === 'rate_limit' ? '429 rate limit' : 'network fluctuation'}; slowing down and waiting to retry (${
+            canHotResume ? 'wake the same subsession in place without escalating' : 'without escalating'
+          })`,
           {
             retry: transientRetries,
             waitMs,
@@ -464,14 +464,14 @@ async function runLeaf(
       return;
     }
 
-    // 1.5) 致命不可恢复故障（402 欠费 / 401 鉴权 / Cordis 失活等）：立即止损，不进评审或热续跑
+    // 1.5) Fatal unrecoverable failures (402 insufficient balance / 401 auth / Cordis inactive, etc.): stop losses immediately; do not enter review or hot resume
     if (result.failureKind === 'fatal') {
       deps.ledger.settle(reserved, {}, node);
       markBlocked(
         plan,
         deps,
         node,
-        failureOf(node, 'FATAL_ERROR', result.error ?? '遇到不可恢复错误（欠费/鉴权失败/上下文已释放）', [], 'fatal'),
+        failureOf(node, 'FATAL_ERROR', result.error ?? 'Encountered an unrecoverable error (insufficient balance / auth failure / context released)', [], 'fatal'),
         [],
       );
       return;
@@ -487,7 +487,7 @@ async function runLeaf(
       deps,
       'verify',
       node.id,
-      verify.passed ? '核验通过' : `核验未通过：${verify.gaps.slice(0, 3).join('；')}`,
+      verify.passed ? 'Verification passed' : `Verification failed: ${verify.gaps.slice(0, 3).join('; ')}`,
       { gaps: verify.gaps.length },
     );
 
@@ -504,7 +504,7 @@ async function runLeaf(
           if (judged.usage) deps.ledger.charge(judged.usage, node);
         } catch (error) {
           judgePassed = false;
-          judgeReason = `评审异常：${describe(error)}`;
+          judgeReason = `Judge error: ${describe(error)}`;
         }
       }
       if (judgePassed) {
@@ -515,14 +515,14 @@ async function runLeaf(
         persist(deps);
         return;
       }
-      gaps = judgeGaps.length > 0 ? judgeGaps : [`评审未通过：${judgeReason}`];
+      gaps = judgeGaps.length > 0 ? judgeGaps : [`Judge failed: ${judgeReason}`];
     } else if (verify.passed) {
-      gaps = [result.error ?? `交卷状态是 ${result.report.status}`];
+      gaps = [result.error ?? `Submission status is ${result.report.status}`];
     } else {
       gaps = result.error ? [result.error, ...verify.gaps] : verify.gaps;
     }
 
-    // 四象限自适应诊断返修路由（tokenMeter 拥挤度 + 缺口指纹防思维定势 + 能力安全申领 + 热续跑）
+    // Four-quadrant adaptive diagnostic repair routing (tokenMeter congestion + gap fingerprints to avoid fixation + safe capability requests + hot resume)
     const decision = routeRepair({
       node,
       failureKind: result.failureKind ?? 'quality_gap',
@@ -560,7 +560,7 @@ async function runLeaf(
       if (decision.nextEffort !== before) {
         node.effort = decision.nextEffort;
         node.effortSource = 'escalated';
-        node.effortReason = `${node.effortReason}；第 ${qualityAttempt + 1} 次返修（${decision.route}）升级 ${before}→${decision.nextEffort}`;
+        node.effortReason = `${node.effortReason}; repair attempt ${qualityAttempt + 1} (${decision.route}) escalated from ${before} to ${decision.nextEffort}`;
       }
       if (decision.route === 'inline_hot' && result.childId && decision.hotPrompt) {
         pendingHotRepair = {
@@ -577,7 +577,7 @@ async function runLeaf(
       persist(deps);
       record(plan, deps, 'repair', node.id, decision.reason, {
         route: decision.route,
-        gaps: gaps.slice(0, 3).join('；'),
+        gaps: gaps.slice(0, 3).join('; '),
         effort: decision.nextEffort,
         ...(result.pressure ? { pressurePct: Math.round(result.pressure.ratio * 100) } : {}),
       });
@@ -585,7 +585,7 @@ async function runLeaf(
     }
 
     deps.ledger.settle(reserved, {}, node);
-    markBlocked(plan, deps, node, failureOf(node, 'SUBTASK_FAILED', result.error ?? '核验/评审未通过', gaps, 'quality_gap'), gaps);
+    markBlocked(plan, deps, node, failureOf(node, 'SUBTASK_FAILED', result.error ?? 'Verification/judge failed', gaps, 'quality_gap'), gaps);
     return;
   }
 }
@@ -601,20 +601,20 @@ function pushCheck(
     id,
     criterion,
     result: passed ? 'pass' : 'fail',
-    evidence: passed ? '已确认' : gaps.join('；'),
+    evidence: passed ? 'Confirmed' : gaps.join('; '),
   });
 }
 
 function buildMergeRepairBrief(node: WorkNode, pkg: WorkNode, lanes: readonly WorkNode[], gaps: readonly string[]): string {
-  const laneList = lanes.map((lane) => `- ${lane.id}（${lane.title}）：${lane.deliverable}`).join('\n');
+  const laneList = lanes.map((lane) => `- ${lane.id} (${lane.title}): ${lane.deliverable}`).join('\n');
   return [
-    `你是工作计划「${node.id}」的轻量归并补齐代理。仅按失败项修补终稿文件，不要重写业务代码。`,
-    `【父包目标】${pkg.title}：${pkg.goal}`,
-    `【待修补的最终交付物】${node.deliverable}`,
-    `【已完成车道产物】\n${laneList || '（无）'}`,
-    `【未通过的验收项（必须全部修通）】\n- ${gaps.join('\n- ')}`,
-    `【暗号】${node.nonce}`,
-    `完成后请先自检「${node.deliverable}」已满足上述全部验收项，再立即调用 dsh_workplan_report(action="done", nonce="${node.nonce}") 正式交卷。`,
+    `You are the lightweight merge-repair agent for work plan "${node.id}". Fix only the final artifact for the failed items; do not rewrite business code.`,
+    `[Parent Package Goal] ${pkg.title}: ${pkg.goal}`,
+    `[Final Deliverable to Repair] ${node.deliverable}`,
+    `[Completed Lane Artifacts]\n${laneList || '(none)'}`,
+    `[Failed Acceptance Items (all must be fixed)]\n- ${gaps.join('\n- ')}`,
+    `[Nonce] ${node.nonce}`,
+    `When done, first self-check that "${node.deliverable}" satisfies all the acceptance items above, then immediately call dsh_workplan_report(action="done", nonce="${node.nonce}") to submit formally.`,
   ].join('\n\n');
 }
 
@@ -627,18 +627,18 @@ function collectMergeCheckState(
   const finalChecks = typedChecks(node, cwd);
   const finalGaps = finalChecks
     .filter((check) => check.result !== 'pass')
-    .map((check) => `${check.id} ${check.criterion}：${check.evidence}`);
+    .map((check) => `${check.id} ${check.criterion}: ${check.evidence}`);
   let mergeGaps: string[] = [];
   try {
     mergeGaps = deps.deliverableGaps?.(node) ?? [];
   } catch (error) {
-    mergeGaps = [`归并主产物检查失败：${describe(error)}`];
+    mergeGaps = [`Merge primary artifact check failed: ${describe(error)}`];
   }
   let packageGaps: string[] = [];
   try {
     packageGaps = deps.deliverableGaps?.({ ...pkg, readOnly: false }) ?? [];
   } catch (error) {
-    packageGaps = [`父包主产物检查失败：${describe(error)}`];
+    packageGaps = [`Parent package primary artifact check failed: ${describe(error)}`];
   }
   const deliverable = String(node.deliverable ?? '').trim();
   const lowerDeliv = deliverable.toLowerCase();
@@ -649,7 +649,7 @@ function collectMergeCheckState(
         const corruption = detectDeliverableCorruption(deliverable, readFileSync(abs, 'utf8'));
         if (corruption && !finalGaps.includes(corruption)) finalGaps.push(corruption);
       } catch (error) {
-        const msg = `归并终稿文件读取校验失败（${deliverable}）：${describe(error)}`;
+        const msg = `Failed to read and validate the final merged file (${deliverable}): ${describe(error)}`;
         if (!finalGaps.some((g) => g.includes(deliverable))) finalGaps.push(msg);
       }
     }
@@ -664,9 +664,9 @@ function applyMergeChecks(
   const replaceIds = new Set(['M5', 'M6', 'M7', ...checks.finalChecks.map((item) => item.id)]);
   outcome.report.checks = outcome.report.checks.filter((item) => !replaceIds.has(item.id));
   outcome.report.checks.push(...checks.finalChecks);
-  pushCheck(outcome, 'M5', '最终文件通过结构化验收', checks.finalGaps);
-  pushCheck(outcome, 'M6', '归并主产物存在', checks.mergeGaps);
-  pushCheck(outcome, 'M7', '父包主产物存在', checks.packageGaps);
+  pushCheck(outcome, 'M5', 'Final file passes structured acceptance checks', checks.finalGaps);
+  pushCheck(outcome, 'M6', 'Merge primary artifact exists', checks.mergeGaps);
+  pushCheck(outcome, 'M7', 'Parent package primary artifact exists', checks.packageGaps);
   const combined = [...checks.finalGaps, ...checks.mergeGaps, ...checks.packageGaps];
   if (combined.length > 0) {
     outcome.ok = false;
@@ -741,9 +741,9 @@ async function runMergeRepairPass(
           deps,
           'repair',
           node.id,
-          `归并补齐遇到 ${repair.failureKind === 'rate_limit' ? '429限流' : '网络波动'}，降速并等待重试（${
-            canHotResume ? '原地热唤醒同一子会话' : '重新派发'
-          }）`,
+          `Merge repair encountered ${repair.failureKind === 'rate_limit' ? '429 rate limit' : 'network fluctuation'}; slowing down and waiting to retry (${
+            canHotResume ? 'wake the same subsession in place' : 'dispatch again'
+          })`,
           { retry: transientRetries, waitMs, concurrency: nextCap, hotResume: canHotResume },
         );
         persist(deps);
@@ -757,12 +757,12 @@ async function runMergeRepairPass(
     const stopNotCompleted =
       Boolean(repair.stopReason) && repair.stopReason !== 'completed' && repair.stopReason !== 'max-tokens';
     if (repair.failureKind === 'fatal' || Boolean(repair.error) || stopNotCompleted || repair.report.status !== 'done') {
-      const why = repair.error || (stopNotCompleted ? `中断原因 ${repair.stopReason}` : `交卷状态为 ${repair.report.status}`);
-      const msg = `归并修补子代理未正常收尾（${why}），拒绝跳过错误直接放行`;
+      const why = repair.error || (stopNotCompleted ? `interruption reason: ${repair.stopReason}` : `submission status: ${repair.report.status}`);
+      const msg = `Merge repair subagent did not finish properly (${why}); refusing to skip the error and pass it through`;
       if (!outcome.gaps.includes(msg)) outcome.gaps.push(msg);
       outcome.ok = false;
       outcome.report.status = 'blocked';
-      outcome.report.summary = `归并没有通过：${msg}`;
+      outcome.report.summary = `Merge did not pass: ${msg}`;
       return false;
     }
 
@@ -775,7 +775,7 @@ async function runMergeRepairPass(
       const m4 = outcome.report.checks.find((item) => item.id === 'M4');
       if (m4 && m4.result !== 'pass') {
         m4.result = 'pass';
-        m4.evidence = '跨车道差异/冲突已由归并修补统一口径并通过核验';
+        m4.evidence = 'Cross-lane differences/conflicts were unified by merge repair and passed verification';
       }
     }
     outcome.ok = nonCheckGaps.length === 0 && outcome.conflicts.length === 0;
@@ -783,11 +783,11 @@ async function runMergeRepairPass(
     applyMergeChecks(outcome, state);
     if (outcome.ok) {
       outcome.report.openQuestions = [];
-      outcome.report.summary = `归并完成：${lanes.length} 条车道产物已补齐并通过全部核验`;
+      outcome.report.summary = `Merge complete: artifacts from ${lanes.length} lanes were repaired and passed all checks`;
     }
     return outcome.ok;
   } catch (error) {
-    outcome.gaps.push(`归并轻量修补异常：${describe(error)}`);
+    outcome.gaps.push(`Lightweight merge repair error: ${describe(error)}`);
     outcome.ok = false;
     outcome.report.status = 'blocked';
     return false;
@@ -803,16 +803,16 @@ async function runMerge(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (!setNodeState(node, 'merging')) {
-    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', `无法从 ${node.state} 进入 merging`, [], 'fatal'), []);
+    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', `Unable to enter merging from ${node.state}`, [], 'fatal'), []);
     return;
   }
   persist(deps);
-  record(plan, deps, 'dispatch', node.id, '开始归并');
+  record(plan, deps, 'dispatch', node.id, 'Starting merge');
 
   const pkg = node.parentId ? plan.nodes.find((item) => item.id === node.parentId) : undefined;
   if (!pkg) {
     deps.ledger.settle(reserved, {}, node);
-    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', 'merge 找不到父包', [], 'fatal'), []);
+    markBlocked(plan, deps, node, failureOf(node, 'STATE_INVALID', 'merge cannot find its parent package', [], 'fatal'), []);
     return;
   }
   const lanes = lanesOf(plan.nodes, pkg.id);
@@ -822,8 +822,8 @@ async function runMerge(
 
   if (reports.length !== lanes.length) {
     deps.ledger.settle(reserved, {}, node);
-    const gaps = lanes.filter((lane) => lane.report === null).map((lane) => `车道 ${lane.id} 没有交卷`);
-    markBlocked(plan, deps, node, failureOf(node, 'MERGE_MISSING', '归并缺少车道交卷', gaps), gaps);
+    const gaps = lanes.filter((lane) => lane.report === null).map((lane) => `Lane ${lane.id} did not submit`);
+    markBlocked(plan, deps, node, failureOf(node, 'MERGE_MISSING', 'Merge is missing lane submissions', gaps), gaps);
     setNodeState(pkg, 'blocked');
     persist(deps);
     return;
@@ -834,7 +834,7 @@ async function runMerge(
     outcome = await deps.merge(node, pkg, lanes, reports);
   } catch (error) {
     deps.ledger.settle(reserved, {}, node);
-    markBlocked(plan, deps, node, failureOf(node, 'MERGE_FAILED', `归并异常：${describe(error)}`), []);
+    markBlocked(plan, deps, node, failureOf(node, 'MERGE_FAILED', `Merge error: ${describe(error)}`), []);
     setNodeState(pkg, 'blocked');
     persist(deps);
     return;
@@ -844,7 +844,7 @@ async function runMerge(
   let state = collectMergeCheckState(node, pkg, plan.cwd, deps);
   let combinedGaps = applyMergeChecks(outcome, state);
 
-  // 1) 若确定性拼接、跨格式装订、跨车道冲突或结构损坏出现缺口，将 gaps 与 conflicts 一并送修，修通后彻底清除旧缺口与旧冲突
+  // 1) If deterministic assembly, cross-format binding, cross-lane conflicts, or structural corruption produce gaps, send both gaps and conflicts for repair; after a successful repair, clear the old gaps and conflicts completely
   const repairableGaps = [...new Set([...outcome.gaps, ...combinedGaps, ...outcome.conflicts])];
   if ((!outcome.ok || combinedGaps.length > 0 || outcome.conflicts.length > 0) && repairableGaps.length > 0) {
     const patched = await runMergeRepairPass(
@@ -860,22 +860,22 @@ async function runMerge(
       signal,
     );
     if (patched) {
-      record(plan, deps, 'repair', node.id, '确定性归并缺口或冲突已由轻量修补自动补齐', { patched: true });
+      record(plan, deps, 'repair', node.id, 'Deterministic merge gaps or conflicts were automatically repaired by lightweight repair', { patched: true });
     }
   }
 
-  // 2) 若启用独立评审，未通过时允许针对 M8 评审缺口自动拉起 1 次归并修补并复审，绝不零机会直接判死刑
+  // 2) If independent review is enabled and fails, allow 1 automatic merge repair against the M8 review gaps followed by re-review; never fail immediately with zero chances
   const mergeIsFinal = isFinalDeliverableNode(plan, node);
   if (outcome.ok && deps.judge && needsJudge(node, plan)) {
     try {
       const judged = await deps.judge.judge(node, outcome.report, true, mergeIsFinal);
       if (judged.usage) deps.ledger.charge(judged.usage, node);
       if (!judged.passed) {
-        const firstGaps = judged.gaps.length > 0 ? judged.gaps : [`评审未通过：${judged.reason}`];
+        const firstGaps = judged.gaps.length > 0 ? judged.gaps : [`Judge failed: ${judged.reason}`];
         outcome.ok = false;
         outcome.gaps.push(...firstGaps);
         outcome.report.status = 'blocked';
-        pushCheck(outcome, 'M8', '最终成品通过独立评审', firstGaps);
+        pushCheck(outcome, 'M8', 'Final deliverable passes independent review', firstGaps);
 
         const repairedAfterJudge = await runMergeRepairPass(
           plan,
@@ -896,27 +896,27 @@ async function runMerge(
             outcome.ok = true;
             outcome.report.status = 'done';
             outcome.gaps = outcome.gaps.filter((g) => !firstGaps.includes(g));
-            pushCheck(outcome, 'M8', '最终成品通过独立评审', []);
-            outcome.report.summary = `归并完成：${lanes.length} 条车道产物经评审热补齐并复审通过`;
-            record(plan, deps, 'repair', node.id, '独立评审指出的归并缺口已自动修补并通过复审', {
+            pushCheck(outcome, 'M8', 'Final deliverable passes independent review', []);
+            outcome.report.summary = `Merge complete: artifacts from ${lanes.length} lanes were hot-repaired after review and passed re-review`;
+            record(plan, deps, 'repair', node.id, 'Merge gaps identified by independent review were automatically repaired and passed re-review', {
               judgePatched: true,
             });
           } else {
             const secondGaps =
-              rejudged.gaps.length > 0 ? rejudged.gaps : [`复审未通过：${rejudged.reason}`];
+              rejudged.gaps.length > 0 ? rejudged.gaps : [`Re-review failed: ${rejudged.reason}`];
             outcome.ok = false;
             outcome.gaps.push(...secondGaps);
             outcome.report.status = 'blocked';
-            pushCheck(outcome, 'M8', '最终成品通过独立评审', secondGaps);
+            pushCheck(outcome, 'M8', 'Final deliverable passes independent review', secondGaps);
           }
         }
       }
     } catch (error) {
       outcome.ok = false;
-      const gaps = [`评审异常：${describe(error)}`];
+      const gaps = [`Judge error: ${describe(error)}`];
       outcome.gaps.push(...gaps);
       outcome.report.status = 'blocked';
-      pushCheck(outcome, 'M8', '最终成品通过独立评审', gaps);
+      pushCheck(outcome, 'M8', 'Final deliverable passes independent review', gaps);
     }
   }
 
@@ -944,7 +944,7 @@ async function runMerge(
 
   setNodeState(node, 'blocked');
   if (pkg.state === 'expanding') setNodeState(pkg, 'blocked');
-  markWaitingDownstream(plan, pkg.id, `归并未通过：${outcome.gaps.slice(0, 3).join('；')}`);
+  markWaitingDownstream(plan, pkg.id, `Merge did not pass: ${outcome.gaps.slice(0, 3).join('; ')}`);
   persist(deps);
 }
 
@@ -964,7 +964,7 @@ async function runNode(
     await runLeaf(plan, deps, node, reserved, congestion, signal);
   } catch (error) {
     deps.ledger.settle(reserved, {}, node);
-    markBlocked(plan, deps, node, failureOf(node, 'UNEXPECTED', `调度异常：${describe(error)}`, [], 'fatal'), []);
+    markBlocked(plan, deps, node, failureOf(node, 'UNEXPECTED', `Scheduler error: ${describe(error)}`, [], 'fatal'), []);
   }
 }
 
@@ -982,7 +982,7 @@ function reserveBatch(
   let anyUnaffordable = false;
   for (const node of ready) {
     if (slots.length >= capacity) break;
-    // 11.3.0：本地确定性归并 0 Token 预扣，永远放行，绝不在 99% 被预算卡死
+    // 11.3.0: local deterministic merges reserve 0 tokens and are always allowed, never blocked by the budget at 99%
     const estimate = node.kind === 'merge' ? 0 : estimateNodeTokens(node);
     if (!deps.ledger.reserve(estimate, node)) {
       anyUnaffordable = true;
@@ -995,12 +995,12 @@ function reserveBatch(
 
 function enterRunning(plan: Plan10): void {
   if (plan.state === 'blocked' || plan.state === 'paused') {
-    if (!setPlanState(plan, 'running')) throw new Error(`计划无法从 ${plan.state} 恢复`);
+    if (!setPlanState(plan, 'running')) throw new Error(`Plan cannot resume from ${plan.state}`);
     resetForRetry(plan);
     return;
   }
   if (plan.state !== 'running' && !setPlanState(plan, 'running')) {
-    throw new Error(`计划无法从 ${plan.state} 开始`);
+    throw new Error(`Plan cannot start from ${plan.state}`);
   }
 }
 
@@ -1009,25 +1009,25 @@ function blockedReasons(plan: Plan10): string {
   const waiting = plan.nodes.filter((node) => node.state === 'waiting');
   const reasons: string[] = [];
   if (blocked.length > 0) {
-    reasons.push(`自身失败：${blocked.slice(0, 6).map((node) => node.id).join('、')}`);
+    reasons.push(`Own failures: ${blocked.slice(0, 6).map((node) => node.id).join(', ')}`);
   }
   if (waiting.length > 0) {
-    reasons.push(`在等上游：${waiting.slice(0, 6).map((node) => node.id).join('、')}`);
+    reasons.push(`Waiting on upstream: ${waiting.slice(0, 6).map((node) => node.id).join(', ')}`);
   }
   if (reasons.length === 0) {
     const unfinished = plan.nodes
       .filter((node) => node.state !== 'done')
       .map((node) => `${node.id}:${node.state}`);
-    reasons.push(`还有未完成节点：${unfinished.slice(0, 6).join('、')}`);
+    reasons.push(`Still unfinished nodes: ${unfinished.slice(0, 6).join(', ')}`);
   }
-  return reasons.join('；');
+  return reasons.join('; ');
 }
 
 export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunSummary10> {
-  if (plan.state === 'cancelled') throw new Error('计划已取消，不能再执行');
+  if (plan.state === 'cancelled') throw new Error('The plan is cancelled and cannot run again');
   if (plan.state === 'done') return summarize(plan);
-  if (plan.nodes.length === 0) throw new Error('计划没有节点');
-  if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') throw new Error('计划还没就绪');
+  if (plan.nodes.length === 0) throw new Error('The plan has no nodes');
+  if (plan.state === 'draft' || plan.state === 'awaiting-confirm' || plan.state === 'awaiting-approval') throw new Error('The plan is not ready yet');
 
   enterRunning(plan);
 
@@ -1038,12 +1038,12 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
   let dispatches = 0;
   let budgetShort = false;
   let requestShort = false;
-  // 连续流式事件驱动 Work-Stealing DAG 池：任意节点完成即刻腾槽并派发关键路径下一个就绪节点，彻底消除波次木桶效应
+  // Continuous streaming event-driven work-stealing DAG pool: as soon as any node completes, it frees a slot and dispatches the next ready node on the critical path, completely eliminating wave-based bucket effects
   const inFlight = new Map<string, Promise<void>>();
 
   while (plan.state === 'running' && dispatches < maxRounds) {
     if (isAborted(signal)) {
-      setPlanState(plan, 'paused', '收到取消信号');
+      setPlanState(plan, 'paused', 'Cancellation signal received');
       break;
     }
     if (deps.maxDispatches !== undefined && dispatches >= deps.maxDispatches) break;
@@ -1067,14 +1067,14 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
       if (gatedLeaves.length > 0 && !gatedLeaves.some((node) => node.id === plan.pendingGateNodeId)) {
         const gateNode = gatedLeaves[0]!;
         plan.pendingGateNodeId = gateNode.id;
-        plan.notes.push('节点 ' + gateNode.id + ' 为高风险(max)节点，等待人工批准后再派发');
+        plan.notes.push('Node ' + gateNode.id + ' is a high-risk (max) node; waiting for human approval before dispatch');
         deps.persist?.();
       }
       const readyLeaves = deps.irreversibleApproval
         ? allReadyLeaves.filter((node) => node.effort !== 'max' || approvedGateNodes.includes(node.id))
         : allReadyLeaves;
 
-      // 优先派发 0-Token 本地确定性归并（不受 maxRequests 限制）
+      // Dispatch 0-token local deterministic merges first (not subject to the maxRequests limit)
       const mergeBatch = reserveBatch(deps, readyMerges, freeSlots);
       for (const slot of mergeBatch.slots) {
         dispatches += 1;
@@ -1108,7 +1108,7 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
     congestion.endRound();
 
     if (isAborted(signal)) {
-      setPlanState(plan, 'paused', '收到取消信号');
+      setPlanState(plan, 'paused', 'Cancellation signal received');
       break;
     }
     if (budgetShort || requestShort) break;
@@ -1128,7 +1128,7 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
       (node) => node.id === gateNodeId && node.effort === 'max' && node.state !== 'done' && node.state !== 'skipped',
     )
   ) {
-    setPlanState(plan, 'paused', '等待人工批准高风险节点 ' + gateNodeId);
+    setPlanState(plan, 'paused', 'Waiting for human approval of high-risk node ' + gateNodeId);
     return summarize(plan);
   }
   if (
@@ -1136,23 +1136,23 @@ export async function runPlan10(plan: Plan10, deps: SchedulerDeps): Promise<RunS
     dispatches >= deps.maxDispatches &&
     !canFinalizePlan(plan)
   ) {
-    setPlanState(plan, 'paused', 'step 模式：本轮只执行 ' + dispatches + ' 个节点，等待继续');
+    setPlanState(plan, 'paused', 'step mode: this round executes only ' + dispatches + ' nodes; waiting to continue');
     return summarize(plan);
   }
 
   if (canFinalizePlan(plan)) {
-    setPlanState(plan, 'done', '全部节点通过核验与归并');
+    setPlanState(plan, 'done', 'All nodes passed verification and merge');
     return summarize(plan);
   }
   if (budgetShort) {
-    setPlanState(plan, 'paused', '预算不足：已暂停，未降档、未超支');
+    setPlanState(plan, 'paused', 'Insufficient budget: paused without downgrading or overspending');
     return summarize(plan);
   }
   if (requestShort) {
-    setPlanState(plan, 'paused', `请求数已达上限 ${plan.budget.maxRequests}：已暂停`);
+    setPlanState(plan, 'paused', `Request count reached the limit ${plan.budget.maxRequests}: paused`);
     return summarize(plan);
   }
-  if (dispatches >= maxRounds) plan.notes.push('调度达到轮数上限，按当前进度收尾');
+  if (dispatches >= maxRounds) plan.notes.push('Scheduler reached the round limit; wrapping up at current progress');
 
   setPlanState(plan, 'blocked', blockedReasons(plan));
   return summarize(plan);
@@ -1168,8 +1168,8 @@ export function mergeIntegrity(plan: Plan10): string[] {
     const lanes = lanesOf(plan.nodes, pkg.id);
     if (lanes.length === 0) continue;
     const merge = plan.nodes.find((node) => node.kind === 'merge' && node.parentId === pkg.id);
-    if (!merge) problems.push(`${pkg.id} 有车道但缺少 merge`);
-    if (lanes.length < 2) problems.push(`${pkg.id} 车道少于 2 条`);
+    if (!merge) problems.push(`${pkg.id} has lanes but is missing a merge`);
+    if (lanes.length < 2) problems.push(`${pkg.id} has fewer than 2 lanes`);
   }
   return problems;
 }

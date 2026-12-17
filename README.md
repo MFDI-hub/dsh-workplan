@@ -1,50 +1,50 @@
 # dsh-workplan 11.5.0
 
-> 先理解再拆解；429限流原地热唤醒收尾；终端车道防重复装配；严格验真对账；从零隔离；极省 token。
+> Understand first, then decompose; recover from 429 rate limits by hot-resuming in place to finish; terminal-lane anti-duplicate assembly; strict verification reconciliation; fresh-start isolation; ultra token-efficient.
 
-`dsh-workplan` 是 DeepSeek Harness 的通用复杂任务自适应执行插件。无论代码研发、深度研究、数据分析还是文档生成，均按真实结构智能拆解为「深度理解 → 需求清单 → 数据流拓扑 → 从零隔离沙盒 → 主动交卷与 429 原地热唤醒 → 终端车道防重归并 → 跨产物信息守恒终审 → 严格验真对账」，由大模型逐子任务独立选择最合适的推理档位。
+`dsh-workplan` is a general adaptive execution plugin for DeepSeek Harness that handles complex tasks. Whether it is software development, deep research, data analysis, or document generation, it intelligently decomposes the task by its real structure into "deep understanding → requirements checklist → data-flow topology → fresh-start isolated sandbox → active submission and 429 in-place hot resume → terminal-lane dedup merge → cross-artifact information-conservation final review → strict verification reconciliation", with the LLM independently choosing the most suitable reasoning tier for each subtask.
 
-## 11.5.0 六大核心加固（通用适用一切复杂任务）
+## Six Core Hardening Improvements in 11.5.0 (generally applicable to any complex task)
 
-1. **429 / 网络波动全链路原地热唤醒收尾**：普通节点与归并补齐通道均优先通过 `continueChild` 唤醒同一子会话复用 KV Cache 正常交卷，绝不跳过崩溃直接判完成，消除 DSH 列表 `⊖` 假完成残影。
-2. **DAG 终端车道筛选 ＋ HTML 重叠去重护栏**：同包内已被下游吸收的中间车道不再重复叠加，并对多 `<html>` 外壳/重复主标题损坏与坏 JSON 自动零消耗自检拦截。
-3. **语义精化事实等价 ＋ 冲突可修补**：如 `"002555"` 与 `"002555 三七互娱"` 自动识别为精化一致；真矛盾纳入归并修补通道解决后再走终审。
-4. **严格单调自动对账契约**：曾卡住计划仅在主对话失败后真正改写修好且结构健康时才自动校准 `verify/report` 并结项，绝不靠只 `present` 坏文件洗白。
-5. **车道防重名改路径同步更新验收路径**：防止推导/防重名改名后验收仍盯旧路径导致的双写返工。
-6. **11.4.0 全套通用能力完整保留**：RAW 自动连线防抢跑、`.workplan-runs/<planId>/` 物理沙盒＋`tools.guard`、0-Token 上游成果账本、分层全篇抽样终审与暖色看板保持不变。
+1. **429 / network-flap full-chain in-place hot-resume finish**: Both ordinary nodes and the merge/repair channel preferentially wake the same child session through `continueChild` to reuse its KV Cache and finish normally. A crash is never skipped with an immediate completion verdict, eliminating the `⊖` false-completion ghosts in the DSH list.
+2. **DAG terminal-lane filtering + HTML overlap dedup guard**: Within the same package, intermediate lanes already absorbed downstream are not stacked again, and multiple `<html>` shells, duplicate main-title corruption, and bad JSON are automatically intercepted by zero-cost self-checks.
+3. **Semantic refinement fact equivalence + repairable conflicts**: For example, `"002555"` and `"002555 37 Interactive Entertainment"` are automatically recognized as consistent refinements; real contradictions go through the merge repair channel before final review.
+4. **Strict monotonic auto-reconciliation contract**: A previously stuck plan is auto-reconciled (`verify/report`) and closed only after a failure in the main conversation is genuinely fixed by a rewrite and the structure is healthy. It is never whitewashed by merely `present`-ing a broken file.
+5. **Renaming a duplicate lane also updates its acceptance paths**: Prevents double-write rework when a dedup/rename leaves acceptance checks staring at the old path.
+6. **All 11.4.0 general capabilities fully retained**: RAW auto-wiring anti-race, the `.workplan-runs/<planId>/` physical sandbox + `tools.guard`, the 0-Token upstream artifact ledger, stratified whole-document sampled final review, and the warm dashboard all remain unchanged.
 
-1. **DSH 原生生命周期闭环对账**：监听 `tools/result`（`present`/写文件）、`agent/turn-stopping`、`agent/disposed`，主对话补齐交货后自动与硬盘实证对账结项；会话离线或进程重启留下的旧计划自动修正状态并折叠归档，支持一键清理停滞计划。
-2. **「睁眼实证审稿器」（File-Grounded Judge）**：评审前直接从硬盘安全读取成品（HTML / JSON / CSV / Markdown），按文件类型提取高密度骨架与首尾摘录喂给裁判，彻底根治“蒙眼判不及格”。
-3. **「通用跨格式 0-Token 装订机」+ 缺口真清除**：内置 RFC-4180 CSV/TSV 与 Markdown 解析器，把不同车道的表格/文本自动无损转码合并为合法 JSON；返修落盘后彻底清除旧装订缺口。
-4. **「单调增量水位记账」+「双轨弹性预算」**：热续跑精确只计新增增量，彻底根除重复计费；`cacheRead` 权重降至 `0.02x`，总预算按节点规模动态伸缩，且 0-Token 本地归并永远免预算拦截。
-5. **起飞前同步安检 + 重拆记忆传承 + 工作区防闲逛罗盘**：调整预算校验安全下限，`resume` 前同步核验可行性；`replan` 继承已确认口径不二次打扰；子任务携带目录侦察要点避免扫描无关文件。
-6. **全链路统一真实进度（含汇总环节）**：索引、详情、提示条与网页看板统一把「小任务 + 汇总步骤」纳入进度。
-7. **网页看板精准交互升级**：保留暖色可爱风与双主题，新增「在线/离线折叠分组、一键清理停滞计划、归档收走、调高额度并继续」一键闭环体验。
+1. **DSH native lifecycle closed-loop reconciliation**: Listens to `tools/result` (`present`/file writes), `agent/turn-stopping`, and `agent/disposed`; once the main conversation delivers its artifacts, it automatically reconciles against on-disk evidence and closes the plan. Old plans left behind by offline sessions or process restarts have their state auto-corrected and are folded/archived, with one-click cleanup of stale plans.
+2. **"File-Grounded Judge"**: Before review, it safely reads the finished deliverables directly from disk (HTML / JSON / CSV / Markdown) and feeds the judge a high-density outline plus head/tail excerpts by file type, fully curing "blindfolded fail" verdicts.
+3. **"Universal cross-format 0-Token binder" + true gap clearing**: Built-in RFC-4180 CSV/TSV and Markdown parsers losslessly transcode and merge tables/text from different lanes into valid JSON; after a repair is written to disk, the old binder gaps are completely cleared.
+4. **"Monotonic incremental watermark accounting" + "dual-track elastic budget"**: Hot resumes count only newly added increments, fully eliminating duplicate billing; the `cacheRead` weight drops to `0.02x`, the total budget scales dynamically with node count, and 0-Token local merges are never stopped by the budget.
+5. **Pre-flight synchronous safety check + replan memory inheritance + anti-wandering workspace compass**: Budget validation floors were adjusted, feasibility is checked synchronously before `resume`, `replan` inherits already-confirmed decisions without asking twice, and subtasks carry directory-reconnaissance notes so they avoid scanning irrelevant files.
+6. **Unified real progress across the entire chain (including merge stages)**: The index, details, notice bar, and web dashboard all include "small tasks + merge steps" in progress.
+7. **Precise web dashboard interaction upgrade**: Keeps the warm, cute style and dual themes, and adds one-click flows for "online/offline collapsible grouping, one-click stale-plan cleanup, archive sweep, and raise budget and continue".
 
-## 安装与使用
+## Installation and usage
 
 ```bash
 dsh plugin add dsh-workplan
 ```
 
-## 工具清单
+## Tool reference
 
-| 工具 | 作用 |
+| Tool | Purpose |
 | --- | --- |
-| `dsh_workplan_plan` | 理解任务、抽需求、自适应拆包与并行车道，逐任务定档 |
-| `dsh_workplan_run` | 执行并同步等待全部完成，返回完整成品总账单 |
-| `dsh_workplan_status` | 只读查看进度、下一步、最近决策 |
+| `dsh_workplan_plan` | Understand the task, extract requirements, adaptively split packages and parallel lanes, and set a tier per task |
+| `dsh_workplan_run` | Execute and wait synchronously for all work to finish, returning the complete artifact ledger |
+| `dsh_workplan_status` | Read-only view of progress, next steps, and recent decisions |
 | `dsh_workplan_control` | run / hold / resume / cancel / budget / replan / decide / archive |
-| `dsh_workplan_report` | 子任务主动报到交卷与原地热返修（含 `dsh_workplan_subtask` 兼容别名） |
-| `dsh_workplan_learn` | 查看历史缺口与复盘 |
+| `dsh_workplan_report` | Subtask active submission and in-place hot repair (includes the `dsh_workplan_subtask` compatible alias) |
+| `dsh_workplan_learn` | View historical gaps and retrospectives |
 
-## 开发与验证
+## Development and verification
 
 ```bash
 npm install
-npm run check      # 分层检查 + TypeScript 严格检查
-npm run build      # TypeScript → lib/，界面 → client.js
-npm test           # 构建 + 全量自动化测试
+npm run check      # layered checks + strict TypeScript check
+npm run build      # TypeScript → lib/, UI → client.js
+npm test           # build + full automated test suite
 ```
 
 MIT License.

@@ -1,28 +1,28 @@
 #!/usr/bin/env node
 /*
- * [2.2.0][T6] 六项能力 e2e 取证脚本（只读 JSONL，不调用 dsh-workplan 工具）。
+ * [2.2.0][T6] E2E evidence script for six capabilities (read-only JSONL; does not call dsh-workplan tools).
  *
- * 用法：
+ * Usage:
  *   node scripts/e2e-2.2.0-evidence.mjs \
  *     --main /path/to/main-session.v4.jsonl \
  *     [--child /path/to/child-1.v4.jsonl ...] [--json]
  *
- * 输入是 DSH 会话的明文 JSONL（`zstd -dc session.v4.jsonl.zstd > /tmp/main.jsonl`
- * 先解压）。脚本只读：不派发、不改计划、不写任何文件。
+ * The input is plaintext JSONL from a DSH session (`zstd -dc session.v4.jsonl.zstd > /tmp/main.jsonl`
+ * decompresses it first). The script is read-only: it dispatches nothing, changes no plan, and writes no files.
  *
- * 六项检查（与 T1/T2 台账、wp-8f6e5d1a 计划一致）：
- *   C1 完成即时通知：done 结算是否各推 1 条、先于轮级结果、≤5 秒（有子会话日志时）
- *   C2 子→主开工预告通道：noticeChannel 是否为 observed 且 target=本轮主会话 id；
- *      子提示词是否使用宿主契约 agent_id、且不再出现 target:"lead"
- *   C3 据预告给足时间：deadlineAt - startedAt 是否 = 显式 timeoutMs 或预估派生值
- *      （再叠加 timeJournal 的 extendMs），逐毫秒对齐
- *   C4 延期/预警：timeJournal 是否有 extend 记录；timeWarning 是否留档
- *   C5 禁设固定完成时间：子提示词是否含「不设固定完成时间 / 协商上限」且无硬性固定承诺
- *   C6 推理等级：计划是否给每项 low/high/max；子会话 descriptor 的
- *      agentReasoningEffort 是否等于该子任务自己的档位（不继承主 Agent）
+ * Six checks (consistent with the T1/T2 ledger and plan wp-8f6e5d1a):
+ *   C1 Instant completion notice: each done settlement pushes exactly 1 notice, before the turn-level result, ≤5 seconds (when child-session logs are available)
+ *   C2 Child→main start-announcement channel: noticeChannel is observed and target=this round's main session id;
+ *      whether the child prompt uses the host contract agent_id and no longer contains target:"lead"
+ *   C3 Enough time based on the announcement: whether deadlineAt - startedAt equals the explicit timeoutMs or the derived estimate
+ *      (plus extendMs from timeJournal), aligned to the millisecond
+ *   C4 Extension/warning: whether timeJournal has an extend record; whether timeWarning is recorded
+ *   C5 No fixed completion time: whether the child prompt contains "no fixed completion time / negotiated upper bound" and no hard fixed commitment
+ *   C6 Reasoning tier: whether the plan gives each item low/high/max; whether the child-session descriptor's
+ *      agentReasoningEffort equals that subtask's own tier (not inherited from the main Agent)
  *
- * 注意：本脚本不替代真实运行；它只把「真实运行后留下的原始记录」按固定判据
- * 逐项核对。缺数据时输出 BLOCKED/PARTIAL，绝不把「没看到」写成 PASS。
+ * Note: this script does not replace a real run; it only checks the raw records left by a real run
+ * item by item against fixed criteria. When data is missing it outputs BLOCKED/PARTIAL and never writes PASS for "not seen".
  */
 import fs from 'node:fs'
 
@@ -34,15 +34,15 @@ function parseArgs(argv) {
     else if (arg === '--child') out.children.push(argv[++i] || '')
     else if (arg === '--json') out.json = true
     else if (arg === '--help' || arg === '-h') {
-      console.log('用法: node scripts/e2e-2.2.0-evidence.mjs --main <main.jsonl> [--child <child.jsonl> ...] [--json]')
+      console.log('Usage: node scripts/e2e-2.2.0-evidence.mjs --main <main.jsonl> [--child <child.jsonl> ...] [--json]')
       process.exit(0)
     } else {
-      console.error(`未知参数：${arg}`)
+      console.error(`Unknown argument: ${arg}`)
       process.exit(2)
     }
   }
   if (!out.main) {
-    console.error('缺少 --main <main.jsonl>')
+    console.error('Missing --main <main.jsonl>')
     process.exit(2)
   }
   return out
@@ -54,7 +54,7 @@ function readJsonl(file) {
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed) continue
-    try { rows.push(JSON.parse(trimmed)) } catch { /* 跳过坏行，不中断取证 */ }
+    try { rows.push(JSON.parse(trimmed)) } catch { /* skip bad lines; do not abort evidence collection */ }
   }
   return rows
 }
@@ -80,7 +80,7 @@ function blocks(rows, begin, end) {
       try {
         const parsed = JSON.parse(match[1])
         out.push({ event, value: parsed })
-      } catch { /* 坏块跳过，由缺数据路径报告 */ }
+      } catch { /* skip bad blocks; the missing-data path reports them */ }
     }
   }
   return out
@@ -139,7 +139,7 @@ function subtaskFromLabel(label) {
   return match ? `T${match[1]}` : ''
 }
 
-const NOTICE_RE = /^\[dsh-workplan\] 子任务 (T\d+) 已完成并结算/
+const NOTICE_RE = /^\[dsh-workplan\] Subtask (T\d+) completed and settled/
 
 function check(id, title, status, evidence) {
   return { id, title, status, evidence }
@@ -160,7 +160,7 @@ const subtasks = planSubtasks(latestPlan)
 const statuses = Array.isArray(latestResult?.statuses) ? latestResult.statuses : []
 const resultEvent = blocks(main, '<!-- DSH-WORKPLAN-RESULT:BEGIN -->', '<!-- DSH-WORKPLAN-RESULT:END -->').at(-1)?.event || null
 
-// 即时通知：只认 [dsh-workplan] 子任务 T# 已完成并结算 的纯文本通知。
+// Instant notice: only recognizes the plain-text notice "[dsh-workplan] Subtask T# completed and settled".
 const notices = []
 for (const event of main) {
   const text = contentText(event)
@@ -171,13 +171,13 @@ for (const event of main) {
 
 const checks = []
 
-/* C1 完成即时通知 */
+/* C1 Instant completion notice */
 {
   const done = statuses.filter((item) => item?.status === 'done')
   const evidence = []
   let status = 'BLOCKED'
   if (done.length === 0) {
-    evidence.push('没有 done 结算行，无法验证正向通知；按证据纪律不写 PASS。')
+    evidence.push('No done settlement rows; cannot verify positive notices; per evidence discipline, do not write PASS.')
   } else {
     const missing = done.filter((item) => !notices.some((notice) => notice.subtaskId === item.subtaskId))
     const duplicated = done.filter((item) => notices.filter((notice) => notice.subtaskId === item.subtaskId).length > 1)
@@ -195,25 +195,25 @@ const checks = []
     }
     if (missing.length > 0 || duplicated.length > 0) {
       status = 'FAIL'
-      evidence.push(`done=${done.map((item) => item.subtaskId).join(',')}；缺少通知=${missing.map((item) => item.subtaskId).join(',') || '无'}；重复通知=${duplicated.map((item) => item.subtaskId).join(',') || '无'}`)
+      evidence.push(`done=${done.map((item) => item.subtaskId).join(',')}; missing notices=${missing.map((item) => item.subtaskId).join(',') || 'none'}; duplicate notices=${duplicated.map((item) => item.subtaskId).join(',') || 'none'}`)
     } else if (!beforeResult) {
       status = 'FAIL'
-      evidence.push('通知未在任何轮级结果消息之前出现（无法证明「不等整轮」）。')
+      evidence.push('No notice appeared before any turn-level result message (cannot prove "do not wait for the whole turn").')
     } else if (slowest === null) {
       status = 'PARTIAL'
-      evidence.push('通知恰好 1 条/行且先于结果消息；但未提供可对齐 turn/end 的子会话日志，≤5 秒判据无法实测。')
+      evidence.push('Exactly 1 notice per row and before the result message; but no child-session log with alignable turn/end was provided, so the ≤5 second criterion cannot be measured.')
     } else if (slowest <= 5000) {
       status = 'PASS'
-      evidence.push(`通知 1 条/行、先于结果消息；子会话 turn/end → 通知最慢 ${slowest}ms（≤5000）。`)
+      evidence.push(`1 notice per row, before the result message; child-session turn/end → notice slowest ${slowest}ms (≤5000).`)
     } else {
       status = 'FAIL'
-      evidence.push(`通知最慢 ${slowest}ms，超过 5000ms。`)
+      evidence.push(`Slowest notice ${slowest}ms, exceeding 5000ms.`)
     }
   }
-  checks.push(check('C1', '完成即时通知（≤5s、幂等、先于轮级结果）', status, evidence))
+  checks.push(check('C1', 'Instant completion notice (≤5s, idempotent, before the turn-level result)', status, evidence))
 }
 
-/* C2 子→主预告通道 */
+/* C2 Child→main start-announcement channel */
 {
   const rows = statuses.filter((item) => item?.noticeChannel)
   const observed = rows.filter((item) => item.noticeChannel?.state === 'observed')
@@ -226,36 +226,36 @@ const checks = []
   let status = 'BLOCKED'
   const evidence = []
   if (rows.length === 0) {
-    evidence.push('状态行没有 noticeChannel，无法验证通道。')
+    evidence.push('Status rows have no noticeChannel; cannot verify the channel.')
   } else if (observed.length === 0) {
     status = 'FAIL'
-    evidence.push(`有 noticeChannel=${rows.length} 条，但没有 observed；states=${rows.map((item) => item.noticeChannel.state).join(',')}`)
+    evidence.push(`noticeChannel rows=${rows.length}, but none observed; states=${rows.map((item) => item.noticeChannel.state).join(',')}`)
   } else if (badAlias.length > 0) {
     status = 'FAIL'
-    evidence.push(`出现旧别名目标 "lead"：${badAlias.length} 条`)
+    evidence.push(`Legacy alias target "lead" appears: ${badAlias.length} row(s)`)
   } else if (correctTarget.length === 0) {
     status = 'FAIL'
-    evidence.push(`observed 目标与主会话 id 不一致：targets=${targets.join(',')}；main=${mainSessionId || '?'}`)
+    evidence.push(`observed targets do not match the main session id: targets=${targets.join(',')}; main=${mainSessionId || '?'}`)
   } else if (promptBad.length > 0) {
     status = 'FAIL'
-    evidence.push(`子提示词仍出现宿主不认的 target 调用或 "lead"：${promptBad.length} 份`)
+    evidence.push(`Child prompts still contain a target call the host rejects or "lead": ${promptBad.length} prompt(s)`)
   } else if (childPrompts.length > 0 && promptGood.length === 0) {
     status = 'FAIL'
-    evidence.push('子提示词没有出现宿主契约 agent_id 调用形式。')
+    evidence.push('Child prompts do not contain the host contract agent_id call form.')
   } else {
     status = childPrompts.length > 0 ? 'PASS' : 'PARTIAL'
-    evidence.push(`observed=${observed.length}；target=${targets.slice(0, 5).join(',') || '?'}；main=${mainSessionId || '?'}；子提示词契约=${childPrompts.length > 0 ? '已核对' : '未提供，无法核对'}`)
+    evidence.push(`observed=${observed.length}; target=${targets.slice(0, 5).join(',') || '?'}; main=${mainSessionId || '?'}; child prompt contract=${childPrompts.length > 0 ? 'checked' : 'not provided, cannot check'}`)
   }
-  checks.push(check('C2', '子→主开工预告通道可达且可观测', status, evidence))
+  checks.push(check('C2', 'Child→main start-announcement channel is reachable and observable', status, evidence))
 }
 
-/* C3 据预告给足时间 */
+/* C3 Enough time based on the announcement */
 {
   const rows = statuses.filter((item) => Number.isFinite(Number(item?.startedAt)) && Number.isFinite(Number(item?.deadlineAt)))
   const evidence = []
   let status = 'BLOCKED'
   if (rows.length === 0) {
-    evidence.push('没有同时带 startedAt/deadlineAt 的状态行。')
+    evidence.push('No status row has both startedAt/deadlineAt.')
   } else {
     const bad = []
     for (const row of rows) {
@@ -274,47 +274,47 @@ const checks = []
         .filter((entry) => entry?.action === 'extend')
         .reduce((sum, entry) => sum + (Number(entry.extendMs) > 0 ? Math.floor(Number(entry.extendMs)) : 0), 0)
       if (base === null) {
-        bad.push(`${row.subtaskId}: 无显式 timeoutMs/estimateMinutes，无法反解（delta=${delta}ms）`)
+        bad.push(`${row.subtaskId}: no explicit timeoutMs/estimateMinutes; cannot reverse-solve (delta=${delta}ms)`)
       } else if (base + extended !== delta) {
         bad.push(`${row.subtaskId}: delta=${delta}ms ≠ ${base}+${extended}=${base + extended}ms`)
       }
     }
     status = bad.length === 0 ? 'PASS' : 'FAIL'
     evidence.push(...(bad.length === 0
-      ? [`${rows.length}/${rows.length} 行 deadlineAt−startedAt 与公式（显式优先，否则 clamp(预估×2×60000)）+ extend 逐毫秒一致。`]
+      ? [`${rows.length}/${rows.length} rows have deadlineAt−startedAt matching the formula (explicit first, otherwise clamp(estimate×2×60000)) + extend to the millisecond.`]
       : bad))
   }
-  checks.push(check('C3', '据预告给足时间（协商窗口派生）', status, evidence))
+  checks.push(check('C3', 'Enough time based on the announcement (derived from the negotiated window)', status, evidence))
 }
 
-/* C4 延期/预警 */
+/* C4 Extension/warning */
 {
   const extendsRows = statuses.filter((item) => (Array.isArray(item?.timeJournal) ? item.timeJournal : []).some((entry) => entry?.action === 'extend'))
   const warningRows = statuses.filter((item) => item?.timeWarning && typeof item.timeWarning === 'object')
   const status = extendsRows.length > 0 ? 'PASS' : (warningRows.length > 0 ? 'PARTIAL' : 'BLOCKED')
   const evidence = []
   if (extendsRows.length > 0) {
-    evidence.push(`${extendsRows.length} 行有 extend 流水：` + extendsRows.slice(0, 3).map((item) =>
-      `${item.subtaskId}(${(item.timeJournal || []).filter((entry) => entry?.action === 'extend').map((entry) => `+${entry.extendMs}ms`).join('/')})`).join('；'))
+    evidence.push(`${extendsRows.length} rows have extend entries: ` + extendsRows.slice(0, 3).map((item) =>
+      `${item.subtaskId}(${(item.timeJournal || []).filter((entry) => entry?.action === 'extend').map((entry) => `+${entry.extendMs}ms`).join('/')})`).join('; '))
   } else {
-    evidence.push('没有 extend 流水：本轮未触发延期，不能算 PASS。')
+    evidence.push('No extend entries: no extension was triggered this round, so it cannot count as PASS.')
   }
   if (warningRows.length > 0) evidence.push(`timeWarning=${warningRows.map((item) => item.subtaskId).join(',')}`)
-  else evidence.push('timeWarning 未留档（本轮未触发或未到预警窗口）。')
-  checks.push(check('C4', '超时预警 + 有界延期', status, evidence))
+  else evidence.push('timeWarning not recorded (not triggered this round or the warning window has not been reached).')
+  checks.push(check('C4', 'Timeout warning + bounded extension', status, evidence))
 }
 
-/* C5 禁设固定完成时间 */
+/* C5 No fixed completion time */
 {
   const prompts = childRows.map((child) => child.prompt).filter(Boolean)
-  const forbidden = /硬执行上限|必须在.{0,8}分钟内完成|截止.{0,6}时刻/
-  const good = prompts.filter((prompt) => prompt.includes('不设固定完成时间') || prompt.includes('协商上限'))
+  const forbidden = /hard execution cap|must complete within.{0,8}minutes|deadline.{0,6}(?:instant|time)/
+  const good = prompts.filter((prompt) => prompt.includes('no fixed completion time') || prompt.includes('negotiated upper bound'))
   const bad = prompts.filter((prompt) => forbidden.test(prompt))
   let status = 'BLOCKED'
   if (prompts.length === 0) {
-    // 没有子日志时退回计划文本检查（证据较弱，标 PARTIAL）。
+    // With no child logs, fall back to checking the plan text (weaker evidence; mark PARTIAL).
     const planText = JSON.stringify(latestPlan || {})
-    status = /不设固定完成时间|协商上限|预估仅供参考/.test(planText) ? 'PARTIAL' : 'BLOCKED'
+    status = /no fixed completion time|negotiated upper bound|estimates are for reference only/.test(planText) ? 'PARTIAL' : 'BLOCKED'
   } else if (bad.length > 0) {
     status = 'FAIL'
   } else if (good.length === prompts.length) {
@@ -322,13 +322,13 @@ const checks = []
   } else {
     status = 'PARTIAL'
   }
-  checks.push(check('C5', '禁设固定完成时间（柔性协商措辞）', status, [
-    `子提示词=${prompts.length}；含协商措辞=${good.length}；含硬性固定承诺=${bad.length}`,
-    prompts.length === 0 ? '未提供子会话日志，只能对计划文本做弱检查。' : '依据：子会话首条 user/message（派发提示词原文）。',
+  checks.push(check('C5', 'No fixed completion time (flexible negotiated wording)', status, [
+    `child prompts=${prompts.length}; containing negotiation wording=${good.length}; containing hard fixed commitment=${bad.length}`,
+    prompts.length === 0 ? 'No child-session logs provided; only a weak check of the plan text is possible.' : 'Basis: the first user/message of each child session (the original dispatch prompt).',
   ]))
 }
 
-/* C6 推理等级不继承 */
+/* C6 Reasoning tier is not inherited */
 {
   const allowed = new Set(['low', 'high', 'max'])
   const planEfforts = subtasks.map((item) => ({ id: item.id, effort: item.reasoningEffort }))
@@ -348,27 +348,27 @@ const checks = []
   let status = 'BLOCKED'
   const evidence = []
   if (subtasks.length === 0) {
-    evidence.push('没有可读计划子任务。')
+    evidence.push('No readable plan subtasks.')
   } else if (invalid.length > 0) {
     status = 'FAIL'
-    evidence.push(`计划档位非法：${invalid.map((item) => `${item.id}=${item.effort}`).join(',')}`)
+    evidence.push(`Invalid plan tiers: ${invalid.map((item) => `${item.id}=${item.effort}`).join(',')}`)
   } else if (childrenWithEffort.length === 0) {
     status = 'PARTIAL'
-    evidence.push('计划层 10/10 有档位，但没有提供子会话 descriptor，落模侧无法核对。')
+    evidence.push('Plan layer 10/10 have tiers, but no child-session descriptor was provided, so the dispatch side cannot be checked.')
   } else if (mismatched.length > 0) {
     status = 'FAIL'
-    evidence.push(`子会话档位与计划行不一致：${mismatched.join('；')}`)
+    evidence.push(`Child-session tiers differ from plan rows: ${mismatched.join('; ')}`)
   } else if (!parentEffort) {
     status = 'PARTIAL'
-    evidence.push('子会话档位与计划行一致；但无法读取主 Agent 档位，不能证明「未继承」。')
+    evidence.push('Child-session tiers match plan rows; but the main Agent tier cannot be read, so "not inherited" cannot be proven.')
   } else if (differsFromParent === 0) {
     status = 'FAIL'
-    evidence.push(`所有子会话档位都等于主 Agent=${parentEffort}，无法排除继承。`)
+    evidence.push(`All child-session tiers equal the main Agent=${parentEffort}; inheritance cannot be ruled out.`)
   } else {
     status = 'PASS'
-    evidence.push(`计划 ${subtasks.length} 项档位合法；子会话=${childrenWithEffort.map((child) => `${subtaskFromLabel(child.label) || child.label}:${child.effort}`).join(',')}；主 Agent=${parentEffort}。`)
+    evidence.push(`Plan ${subtasks.length} items have valid tiers; child sessions=${childrenWithEffort.map((child) => `${subtaskFromLabel(child.label) || child.label}:${child.effort}`).join(',')}; main Agent=${parentEffort}.`)
   }
-  checks.push(check('C6', '推理等级按子任务自决、不继承主 Agent', status, evidence))
+  checks.push(check('C6', 'Reasoning tier chosen per subtask, not inherited from the main Agent', status, evidence))
 }
 
 const summary = {
@@ -385,14 +385,14 @@ const summary = {
 if (args.json) {
   console.log(JSON.stringify(summary, null, 2))
 } else {
-  console.log(`# dsh-workplan 2.2.0 e2e 证据（只读）`)
-  console.log(`- 主会话：${mainSessionId || '?'}（${args.main}）`)
-  console.log(`- 计划：${planId || '?'}；子任务定义 ${subtasks.length}；结果行 ${statuses.length}；子会话日志 ${childRows.length}`)
+  console.log(`# dsh-workplan 2.2.0 e2e evidence (read-only)`)
+  console.log(`- Main session: ${mainSessionId || '?'} (${args.main})`)
+  console.log(`- Plan: ${planId || '?'}; subtask definitions ${subtasks.length}; result rows ${statuses.length}; child-session logs ${childRows.length}`)
   for (const item of checks) {
     console.log(`\n[${item.status}] ${item.id} ${item.title}`)
     for (const line of item.evidence) console.log(`  - ${line}`)
   }
-  console.log(`\n汇总：${JSON.stringify(summary.counts)}`)
+  console.log(`\nSummary: ${JSON.stringify(summary.counts)}`)
 }
 
 const hardFail = checks.some((item) => item.status === 'FAIL')

@@ -1,50 +1,50 @@
 #!/usr/bin/env node
 /**
- * T2 最小复现：同一张卡片同时显示「100%」与「正在收尾」。
+ * T2 minimal reproduction: the same card shows "100%" and "Wrapping up" at once.
  *
- * 现象
- * ----
- * 计划的所有子任务都已 done，但计划层 phase 仍是 `integrating`
- * （locale.zh phase.integrating = 「正在收尾」），于是卡片上：
- *   - 环图 / 百分比：planCounts(stats) = round(done / total * 100) = 100%
- *   - 阶段胶囊：phase = integrating → 「正在收尾」
- *   - 摘要「现在」：全 done → 「都做完了」
- * 三处文案互不相容，且都来自同一个 payload。
+ * Symptom
+ * -------
+ * All subtasks of the plan are done, but the plan-level phase is still `integrating`
+ * (locale.zh phase.integrating = "Wrapping up"), so the card shows:
+ *   - ring chart / percentage: planCounts(stats) = round(done / total * 100) = 100%
+ *   - phase pill: phase = integrating → "Wrapping up"
+ *   - summary "now": all done → "All done"
+ * The three texts contradict each other, and all come from the same payload.
  *
- * 为什么不是伪造
- * --------------
- * 本脚本不 mock 业务函数：
- *   1. 计划记录用 `createStatuses()` 生成，状态变更走真实的
- *      `runtime.updateStatus()`（与 dsh_workplan_update 工具同一实现）；
- *   2. payload 走真实的 `runtime.plansPayload()`（与 /dsh-workplan/plans 路由同一实现）；
- *   3. DOM 用真实的 `client.js` + 与 tests/*.test.ts 相同的 React 桩渲染。
+ * Why this is not synthetic
+ * -------------------------
+ * This script does not mock business functions:
+ *   1. The plan record is created with `createStatuses()`; status changes go through the real
+ *      `runtime.updateStatus()` (the same implementation as the dsh_workplan_update tool);
+ *   2. The payload goes through the real `runtime.plansPayload()` (the same implementation as the /dsh-workplan/plans route);
+ *   3. The DOM is rendered with the real `client.js` + the same React stub as tests/*.test.ts.
  *
- * 两个场景
- * --------
- * A. 最小输入（3 条状态变更）：计划 + T1 done + T2 done。
- *    最后一次 updateStatus 执行 `record.phase = planPhase(record.statuses)`，
- *    全 done 且没有 resultSeen → integrating，而 stats 由同一份 statuses 派生，
- *    done=total=2、progress=100。
- * B. 持久化场景：本轮结果已经写入会话（resultSeen=true、replay 应为 done），
- *    主 Agent 按提示词复核后把 T2 标记 in_progress 再 done。
- *    updateStatus 再次只用 planPhase(statuses)（默认 resultSeen=false）：
- *    实时缓存变成 integrating，而同一会话日志 replay 是 done。
- *    即：不刷新显示「100% + 正在收尾」，刷新后变「已完成」。
+ * Two scenarios
+ * -------------
+ * A. Minimal input (3 status changes): plan + T1 done + T2 done.
+ *    The last updateStatus runs `record.phase = planPhase(record.statuses)`;
+ *    all done with no resultSeen → integrating, while stats are derived from the same statuses,
+ *    done=total=2, progress=100.
+ * B. Persistence scenario: this round's result has been written to the session (resultSeen=true, replay should be done),
+ *    and the main agent, reviewing per the prompt, marks T2 in_progress and then done.
+ *    updateStatus again uses only planPhase(statuses) (default resultSeen=false):
+ *    the live cache becomes integrating, while replaying the same session log gives done.
+ *    That is: without a refresh it shows "100% + Wrapping up", and after a refresh it becomes "Done".
  *
- * 用法
- * ----
+ * Usage
+ * -----
  *   node scripts/repro-phase-percent-integrating.mjs
- *       复现模式：要求矛盾出现；默认连续跑 3 次并比对指纹（稳定性结论）。
+ *       Reproduction mode: requires the contradiction to appear; by default runs 3 times and compares fingerprints (stability gate).
  *   node scripts/repro-phase-percent-integrating.mjs --runs 3
- *       显式指定重复次数。
+ *       Explicitly set the repeat count.
  *   node scripts/repro-phase-percent-integrating.mjs --expect-fixed
- *       修复后模式（1.5.2 起用这个）：要求计划在全部完成时 phase=done、
- *       胶囊「已完成」、实时与回放一致、载荷不带 I8/I9 告警。
+ *       Post-fix mode (used since 1.5.2): requires phase=done when the plan is fully complete,
+ *       pill "Done", live and replay consistent, and no I8/I9 warnings in the payload.
  *
- * 说明：默认的复现模式断言的是「旧 bug 仍然存在」，1.5.2 修复后它必然 FAIL
- * ——这正是修复生效的证据；日常回归请用 --expect-fixed（应为 PASS）。
+ * Note: the default reproduction mode asserts that "the old bug still exists"; after the 1.5.2 fix it necessarily FAILs
+ * — that is exactly the evidence the fix works. For daily regression use --expect-fixed (should PASS).
  *
- * 退出码：0 = 当前模式的目标达成；1 = 未达成（矛盾没复现，或修复后仍并存）。
+ * Exit code: 0 = goal of the current mode achieved; 1 = not achieved (contradiction not reproduced, or still present after the fix).
  */
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -78,10 +78,10 @@ function makePlan() {
     sessionId: 's-t2',
     createdTurn: 1,
     createdAt: PLAN_CREATED_AT,
-    title: 'T2：100% 与「正在收尾」并存的最小复现',
+    title: 'T2: minimal reproduction of 100% and "Wrapping up" coexisting',
     taskUnderstanding: {
-      deliverable: '一份可重放的复现证据',
-      successCriteria: ['三次执行结论一致'],
+      deliverable: 'replayable reproduction evidence',
+      successCriteria: ['three runs reach the same conclusion'],
       constraints: [],
       knownFacts: [],
       unknowns: [],
@@ -89,44 +89,44 @@ function makePlan() {
     },
     contradictions: {
       primary: {
-        statement: '子任务全部完成（100%）与计划「正在收尾」同时出现在同一张卡片',
+        statement: 'All subtasks complete (100%) and the plan "Wrapping up" appear on the same card at the same time',
         evidence: ['payload.phase=integrating', 'payload.stats.done=total', 'stats.progress=100'],
-        whyPrimary: '这是用户可见的自相矛盾',
+        whyPrimary: 'This is a user-visible self-contradiction',
       },
       secondary: [],
       transformationConditions: [],
     },
     stages: [{
       id: 'S1',
-      name: '单阶段最小计划',
-      goal: '用最少的输入进入收尾状态',
-      checkpoint: '同一时刻抓取 payload 与 DOM',
+      name: 'Single-stage minimal plan',
+      goal: 'Reach the finishing state with minimal input',
+      checkpoint: 'Capture payload and DOM at the same moment',
       subtasks: [
         {
           id: 'T1',
-          title: '抓取状态快照',
+          title: 'Capture status snapshot',
           department: 'qa',
-          role: '测试工程师',
-          objective: '抓取矛盾时刻的原始状态',
-          method: ['读取 plansPayload'],
+          role: 'QA engineer',
+          objective: 'Capture the raw state at the moment of contradiction',
+          method: ['read plansPayload'],
           inputs: [],
           outputs: ['payload JSON'],
           dependsOn: [],
-          acceptance: ['字段取值可见'],
-          risk: '无',
+          acceptance: ['field values are visible'],
+          risk: 'none',
         },
         {
           id: 'T2',
-          title: '渲染卡片核对',
+          title: 'Render and verify the card',
           department: 'qa',
-          role: '测试工程师',
-          objective: '确认卡片同时给出 100% 与正在收尾',
-          method: ['真实 client.js 渲染'],
+          role: 'QA engineer',
+          objective: 'Confirm the card shows both 100% and Wrapping up',
+          method: ['real client.js render'],
           inputs: ['payload'],
-          outputs: ['DOM 片段'],
+          outputs: ['DOM fragment'],
           dependsOn: ['T1'],
-          acceptance: ['两个文案同时出现'],
-          risk: '无',
+          acceptance: ['both texts appear at the same time'],
+          risk: 'none',
         },
       ],
     }],
@@ -136,7 +136,7 @@ function makePlan() {
   }
 }
 
-/** 与 tests/workplan-budget-pause.test.ts 相同的会话桩：只实现 replay 真正用到的接口。 */
+/** Same session stub as tests/workplan-budget-pause.test.ts: implements only the interface replay actually uses. */
 function makeSession(id) {
   const events = []
   return {
@@ -149,7 +149,7 @@ function makeSession(id) {
   }
 }
 
-/** 与 runtime.maybePlan() 落库的记录同形；不手工放 stats，统计一律现算。 */
+/** Same shape as the record stored by runtime.maybePlan(); do not hand-set stats, always compute them from statuses. */
 function makeRecord(plan) {
   return {
     plan,
@@ -185,7 +185,7 @@ function sessionDigest(session) {
   }
 }
 
-// ─────────────────────────── 真实 client.js 渲染 ───────────────────────────
+// ─────────────────────────── Real client.js rendering ───────────────────────────
 
 function makeRenderer() {
   const styleToText = (style) => Object.entries(style)
@@ -252,7 +252,7 @@ async function renderDashboard(sessions) {
 
   const clientPath = path.resolve(ROOT, 'client.js')
   await import(`${pathToFileURL(clientPath).href}?t2phase=${Date.now()}${Math.random()}`)
-  if (!loaded) throw new Error('client.js 未通过 window.__ModuleLoader__ 注册')
+  if (!loaded) throw new Error('client.js was not registered through window.__ModuleLoader__')
 
   const mod = loaded.factory(() => ReactStub)
   const locales = {}
@@ -270,16 +270,16 @@ async function renderDashboard(sessions) {
     },
   }
   mod.apply(ctx)
-  if (!main) throw new Error('主面板组件未注册')
+  if (!main) throw new Error('Main panel component was not registered')
   return makeRenderer()(ReactStub.createElement(main, { t }))
 }
 
 function sliceArticle(html, sessionId) {
   const at = html.indexOf(`data-session-id="${sessionId}"`)
-  if (at < 0) throw new Error(`渲染结果中找不到 ${sessionId}`)
+  if (at < 0) throw new Error(`No ${sessionId} found in the render result`)
   const start = html.lastIndexOf('<article', at)
   const end = html.indexOf('</article>', at)
-  if (start < 0 || end < 0) throw new Error(`${sessionId} 的 article 未闭合`)
+  if (start < 0 || end < 0) throw new Error(`The article for ${sessionId} is not closed`)
   return html.slice(start, end + '</article>'.length)
 }
 
@@ -300,19 +300,19 @@ function readCardFacts(article) {
       .replace(/<[^>]+>/g, '')
       .trim(),
     has100: article.includes('100%'),
-    // 注意：不能用 article.includes('正在收尾') 判断胶囊——计划标题里也可能
-    // 包含这几个字（本脚本的 fixture 标题就含）。胶囊只认 collapse-badge 的文本。
+    // Note: do not use article.includes('Wrapping up') to detect the pill—the plan title may contain
+    // those words too (this script's fixture title does). Only trust the collapse-badge text for the pill.
     hasIntegratingLabel: (firstMatch(article, /<span class="dsh-wp-collapse-badge">([\s\S]*?)<\/span>\s*<\/button>/) || '')
       .replace(/<[^>]+>/g, '')
-      .trim() === '正在收尾',
-    hasAllDone: article.includes('都做完了'),
+      .trim() === 'Wrapping up',
+    hasAllDone: article.includes('All done'),
   }
 }
 
-// ───────────────────────────────── 单次执行 ─────────────────────────────────
+// ───────────────────────────────── Single run ─────────────────────────────────
 
 async function runOnce(index) {
-  // 场景 A：最小输入（计划 + 两条状态变更）。
+  // Scenario A: minimal input (plan + two status changes).
   const sessionA = makeSession(`s-t2-a-${index}`)
   const runtimeA = createWorkplanRuntime({ sessions: { list: () => [sessionA] }, logger: { warn() {} } })
   const planA = makePlan()
@@ -325,7 +325,7 @@ async function runOnce(index) {
   const payloadA = runtimeA.plansPayload(sessionA.id)
   const liveA = payloadA.sessions[0]
 
-  // 场景 B：结果消息已落盘（replay 应为 done），主 Agent 复核后再改一次状态。
+  // Scenario B: result message is persisted (replay should be done); the main agent changes status once more after review.
   const sessionB = makeSession(`s-t2-b-${index}`)
   const runtimeB = createWorkplanRuntime({ sessions: { list: () => [sessionB] }, logger: { warn() {} } })
   const planB = makePlan()
@@ -335,7 +335,7 @@ async function runOnce(index) {
 
   await runtimeB.updateStatus({ session: sessionB }, { subtaskId: 'T1', status: 'done' })
   await runtimeB.updateStatus({ session: sessionB }, { subtaskId: 'T2', status: 'done' })
-  // dispatchTool 在结果消息 append 成功后的行为：
+  // dispatchTool behavior after the result message is appended successfully:
   recordB.phase = 'done'
   recordB.resultWritten = true
   sessionB.append('user/message', buildPlanMessage(planB))
@@ -350,7 +350,7 @@ async function runOnce(index) {
     resumeCount: 0,
     resumeAvailable: true,
   }))
-  // 主 Agent 按提示词复核：把 T2 退回 in_progress 再确认 done。
+  // Main agent reviews per the prompt: moves T2 back to in_progress, then confirms done.
   await runtimeB.updateStatus({ session: sessionB }, { subtaskId: 'T2', status: 'in_progress' })
   await runtimeB.updateStatus({ session: sessionB }, { subtaskId: 'T2', status: 'done' })
   const payloadB = runtimeB.plansPayload(sessionB.id)
@@ -381,14 +381,14 @@ async function runOnce(index) {
   return { index, liveA, liveB, replayB, card, fingerprint, payloadA }
 }
 
-// ─────────────────────────────────── 主流程 ───────────────────────────────────
+// ─────────────────────────────────── Main flow ───────────────────────────────────
 
 const results = []
 for (let index = 1; index <= RUNS; index += 1) results.push(await runOnce(index))
 const first = results[0]
 const { liveA, liveB, replayB, card } = first
 
-console.log(`\n=== 第 1 次执行的原始状态快照（plansPayload.sessions[0]）===`)
+console.log(`\n=== Raw state snapshot from run 1 (plansPayload.sessions[0]) ===`)
 console.log(JSON.stringify({
   sessionId: liveA.sessionId,
   phase: liveA.phase,
@@ -401,81 +401,81 @@ console.log(JSON.stringify({
   })),
 }, null, 2))
 
-console.log(`\n=== 同一 payload 经 client.js 渲染出的卡片关键片段 ===`)
-console.log(`planviz 开标签: ${card.planvizTag}`)
-console.log(`百分比: ${card.pctText} · ${card.scopeText}`)
-console.log(`「现在」: ${card.nowText}`)
-console.log(`阶段胶囊: ${card.badgeText}`)
-console.log(`卡片同时包含「100%」=${card.has100}，「正在收尾」=${card.hasIntegratingLabel}，「都做完了」=${card.hasAllDone}`)
+console.log(`\n=== Key card fragments rendered from the same payload by client.js ===`)
+console.log(`planviz opening tag: ${card.planvizTag}`)
+console.log(`Percentage: ${card.pctText} · ${card.scopeText}`)
+console.log(`"Now": ${card.nowText}`)
+console.log(`Phase pill: ${card.badgeText}`)
+console.log(`Card contains "100%"=${card.has100}, "Wrapping up"=${card.hasIntegratingLabel}, "All done"=${card.hasAllDone}`)
 
-console.log(`\n=== 场景 B：结果已落盘后再次 update ===`)
-console.log(`实时缓存（plansPayload）: phase=${liveB.phase} · done=${liveB.stats.done}/${liveB.stats.total} · progress=${liveB.stats.progress}`)
-console.log(`会话日志回放（reconstructFromSession）: phase=${replayB?.phase} · done=${replayB?.stats?.done}/${replayB?.stats?.total} · progress=${replayB?.stats?.progress}`)
+console.log(`\n=== Scenario B: another update after the result has been persisted ===`)
+console.log(`Live cache (plansPayload): phase=${liveB.phase} · done=${liveB.stats.done}/${liveB.stats.total} · progress=${liveB.stats.progress}`)
+console.log(`Session log replay (reconstructFromSession): phase=${replayB?.phase} · done=${replayB?.stats?.done}/${replayB?.stats?.total} · progress=${replayB?.stats?.progress}`)
 
-console.log(`\n=== 稳定性（连续 ${RUNS} 次，指纹一致即稳定）===`)
-for (const item of results) console.log(`第 ${item.index} 次: ${item.fingerprint.slice(0, 16)}…  phase=${item.liveA.phase} pct=${item.card.pctText} badge=${item.card.badgeText}`)
+console.log(`\n=== Stability (${RUNS} consecutive runs; identical fingerprints mean stable) ===`)
+for (const item of results) console.log(`Run ${item.index}: ${item.fingerprint.slice(0, 16)}…  phase=${item.liveA.phase} pct=${item.card.pctText} badge=${item.card.badgeText}`)
 const stable = results.every((item) => item.fingerprint === first.fingerprint)
-check('稳定性', stable, stable ? `${RUNS}/${RUNS} 次指纹一致` : '各次指纹不一致（偶发）')
+check('Stability', stable, stable ? `${RUNS}/${RUNS} runs have identical fingerprints` : 'fingerprints differ between runs (flaky)')
 
-console.log('\n=== 断言 ===')
+console.log('\n=== Assertions ===')
 if (EXPECT_FIXED) {
   check(
-    '场景 A 计划层 phase 为 done（全部完成即终态）',
+    'Scenario A plan-level phase is done (all complete is terminal)',
     liveA.phase === 'done',
     `payload.phase=${liveA.phase}`,
   )
   check(
-    '场景 A 统计显示全部完成',
+    'Scenario A stats show all complete',
     liveA.stats.done === liveA.stats.total && liveA.stats.total === 2 && liveA.stats.progress === 100,
     `done=${liveA.stats.done}/${liveA.stats.total} · progress=${liveA.stats.progress}`,
   )
   check(
-    '场景 A 卡片胶囊为已完成，且不再出现「正在收尾」',
-    card.badgeText === '已完成' && card.hasIntegratingLabel === false,
+    'Scenario A card pill is Done and "Wrapping up" no longer appears',
+    card.badgeText === 'Done' && card.hasIntegratingLabel === false,
     `badge=${card.badgeText} · hasIntegrating=${card.hasIntegratingLabel}`,
   )
   check(
-    '场景 A 不再出现「100% + 正在收尾」同卡并存',
+    'Scenario A no longer shows "100% + Wrapping up" on the same card',
     !(card.dataPercent === '100' && card.hasIntegratingLabel),
     `data-percent=${card.dataPercent} · hasIntegrating=${card.hasIntegratingLabel}`,
   )
   check(
-    '场景 A 图表状态与胶囊一致',
-    card.dataState === 'done' && card.badgeText === '已完成',
+    'Scenario A chart state matches the pill',
+    card.dataState === 'done' && card.badgeText === 'Done',
     `data-state=${card.dataState} · badge=${card.badgeText}`,
   )
   check(
-    '场景 B 实时缓存与日志回放一致',
+    'Scenario B live cache matches log replay',
     liveB.phase === 'done' && replayB?.phase === 'done',
     `live=${liveB.phase} · replay=${replayB?.phase}`,
   )
   check(
-    '场景 A 载荷不带不变量告警',
+    'Scenario A payload has no invariant warnings',
     !Array.isArray(liveA.violations) || liveA.violations.length === 0,
     `violations=${JSON.stringify(liveA.violations ?? null)}`,
   )
 } else {
   check(
-    '场景 A 计划层 phase 为 integrating',
+    'Scenario A plan-level phase is integrating',
     liveA.phase === 'integrating',
     `payload.phase=${liveA.phase}`,
   )
   check(
-    '场景 A 统计显示全部完成',
+    'Scenario A stats show all complete',
     liveA.stats.done === liveA.stats.total && liveA.stats.total === 2 && liveA.stats.progress === 100,
     `done=${liveA.stats.done}/${liveA.stats.total} · progress=${liveA.stats.progress}`,
   )
   check(
-    '场景 A 卡片同时给出 100% / 都做完了 / 正在收尾',
-    card.dataPercent === '100' && card.pctText === '100%' && card.nowText === '都做完了' && card.badgeText === '正在收尾',
+    'Scenario A card shows 100% / All done / Wrapping up at the same time',
+    card.dataPercent === '100' && card.pctText === '100%' && card.nowText === 'All done' && card.badgeText === 'Wrapping up',
     `data-percent=${card.dataPercent} · pct=${card.pctText} · now=${card.nowText} · badge=${card.badgeText}`,
   )
   check(
-    '场景 B 实时缓存与日志回放不一致',
+    'Scenario B live cache and log replay disagree',
     liveB.phase === 'integrating' && replayB?.phase === 'done',
-    `live=${liveB.phase} · replay=${replayB?.phase}（刷新即翻转）`,
+    `live=${liveB.phase} · replay=${replayB?.phase} (flips on refresh)`,
   )
-  console.log('\n结论：以上断言全部 PASS 即表示矛盾已在真实代码路径上复现。')
+  console.log('\nConclusion: if all assertions above PASS, the contradiction is reproduced on the real code path.')
 }
 
 console.log(`\n${failures === 0 ? 'RESULT: PASS' : `RESULT: FAIL (${failures})`}`)

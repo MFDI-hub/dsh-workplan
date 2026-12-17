@@ -1,21 +1,21 @@
-# dsh-workplan 11.1.0 发布说明
+# dsh-workplan 11.1.0 Release Notes
 
-## 一句话
+## In a sentence
 
-先理解、再拆解；每个子任务单独选推理档；验收由插件亲自读文件核对。
+Understand first, then break down; choose a reasoning level per subtask; acceptance is checked by the plugin reading files itself.
 
-## 主要变化
+## Key changes
 
-- 自适应拆解：1-16 个工作包，2-8 条并行车道，不再固定 3-6 个包。
-- 需求清单：每条硬要求必须被覆盖；漏了确定性地补进最后一条车道与最终验收。
-- 五档推理：low/medium/high/xhigh/max，按模型真实档位映射；风险下限只升不降；
-  返修自动升级；子代理不继承父代理档位。
-- 结构化验收：file / contains / absent / chars / words / lines / json_keys。
-- 省 token：一次规划完成全部拆解；归并不调模型；评审按需 low 档；
-  子代理先落盘、只交短 JSON。
-- 清理：删除 v9/v10 旧代码、旧路由、旧测试、旧文档。
+- Adaptive decomposition: 1-16 work packages, 2-8 parallel lanes, no longer a fixed 3-6 packages.
+- Requirements list: every hard requirement must be covered; missing ones are deterministically added to the last lane and final acceptance.
+- Five reasoning levels: low/medium/high/xhigh/max, mapped to the model's real levels; the risk floor only goes up, never down;
+  rework upgrades automatically; subagents do not inherit the parent's level.
+- Structured acceptance: file / contains / absent / chars / words / lines / json_keys.
+- Token savings: one planning pass completes all decomposition; merging does not call the model; reviews use the low level when needed;
+  subagents write to disk first and return only short JSON.
+- Cleanup: removed v9/v10 legacy code, old routes, old tests, and old docs.
 
-## 升级
+## Upgrade
 
 ```bash
 npm install
@@ -23,9 +23,9 @@ npm run build
 npm test
 ```
 
-旧计划可直接打开；加载时会补齐新字段，不写回磁盘。
+Old plans can be opened directly; new fields are filled in on load and are not written back to disk.
 
-## 兼容性
+## Compatibility
 
-- SCHEMA_VERSION 仍为 11。
-- 工具名、参数名、看板路由不变。
+- SCHEMA_VERSION remains 11.
+- Tool names, parameter names, and dashboard routes are unchanged.

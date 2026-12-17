@@ -1,4 +1,4 @@
-// 11.2.0 DAG 图算法：纯函数校验、拓扑序、就绪集合、关键路径。
+// 11.2.0 DAG graph algorithms: pure-function validation, topological order, ready set, critical path.
 import type { WorkNode } from './types.js';
 import { MAX_LANES, MAX_NODES_PER_PACKAGE, MIN_LANES } from './types.js';
 
@@ -26,7 +26,7 @@ function duplicateIdProblems(nodes: readonly WorkNode[]): GraphProblem[] {
   const seen = new Set<string>();
   for (const node of nodes) {
     if (seen.has(node.id)) {
-      problems.push({ code: 'DUPLICATE_ID', nodeId: node.id, message: `节点 id 重复：${node.id}` });
+      problems.push({ code: 'DUPLICATE_ID', nodeId: node.id, message: `Duplicate node id: ${node.id}` });
     }
     seen.add(node.id);
   }
@@ -40,13 +40,13 @@ function dependencyProblems(nodes: readonly WorkNode[]): GraphProblem[] {
     const checked = new Set<string>();
     for (const dep of node.dependsOn) {
       if (dep === node.id) {
-        problems.push({ code: 'SELF_DEPENDENCY', nodeId: node.id, message: '节点不能依赖自己' });
+        problems.push({ code: 'SELF_DEPENDENCY', nodeId: node.id, message: 'A node cannot depend on itself' });
         continue;
       }
       if (checked.has(dep)) continue;
       checked.add(dep);
       if (!ids.has(dep)) {
-        problems.push({ code: 'UNKNOWN_DEPENDENCY', nodeId: node.id, message: `依赖了不存在的节点 ${dep}` });
+        problems.push({ code: 'UNKNOWN_DEPENDENCY', nodeId: node.id, message: `Depends on a node that does not exist: ${dep}` });
       }
     }
   }
@@ -69,7 +69,7 @@ function cycleProblems(nodes: readonly WorkNode[]): GraphProblem[] {
   };
   for (const node of nodes) {
     if (walk(node.id)) {
-      return [{ code: 'CYCLE', nodeId: node.id, message: `依赖关系成环（经过 ${node.id}）` }];
+      return [{ code: 'CYCLE', nodeId: node.id, message: `Dependency cycle (through ${node.id})` }];
     }
   }
   return [];
@@ -85,12 +85,12 @@ function parentProblems(nodes: readonly WorkNode[]): GraphProblem[] {
   for (const node of nodes) {
     if (node.kind === 'package') {
       if (node.parentId !== null) {
-        problems.push({ code: 'BAD_PARENT', nodeId: node.id, message: '顶层 package 的 parentId 必须为 null' });
+        problems.push({ code: 'BAD_PARENT', nodeId: node.id, message: 'A top-level package must have parentId null' });
       }
       continue;
     }
     if (!node.parentId || !packageIds.has(node.parentId)) {
-      problems.push({ code: 'BAD_PARENT', nodeId: node.id, message: `${node.kind} 必须挂在已存在的 package 下` });
+      problems.push({ code: 'BAD_PARENT', nodeId: node.id, message: `${node.kind} must belong to an existing package` });
       continue;
     }
     if (node.kind === 'merge') mergeCount.set(node.parentId, (mergeCount.get(node.parentId) ?? 0) + 1);
@@ -101,7 +101,7 @@ function parentProblems(nodes: readonly WorkNode[]): GraphProblem[] {
         problems.push({
           code: 'LANE_OUTSIDE_PARENT',
           nodeId: node.id,
-          message: `lane 不能依赖其他包的节点 ${dep}`,
+          message: `A lane cannot depend on a node in another package: ${dep}`,
         });
       }
     }
@@ -112,7 +112,7 @@ function parentProblems(nodes: readonly WorkNode[]): GraphProblem[] {
       problems.push({
         code: 'DUPLICATE_MERGE',
         nodeId: parentId,
-        message: `package ${parentId} 有 ${count} 个 merge，只允许 1 个`,
+        message: `Package ${parentId} has ${count} merges; only 1 is allowed`,
       });
     }
   }
@@ -121,7 +121,7 @@ function parentProblems(nodes: readonly WorkNode[]): GraphProblem[] {
       problems.push({
         code: 'TOO_MANY_LANES',
         nodeId: parentId,
-        message: `package ${parentId} 展开了 ${count} 条车道，必须在 ${MIN_LANES}-${MAX_LANES} 之间`,
+        message: `Package ${parentId} expanded ${count} lanes; must be between ${MIN_LANES}-${MAX_LANES}`,
       });
     }
   }
@@ -131,7 +131,7 @@ function parentProblems(nodes: readonly WorkNode[]): GraphProblem[] {
       problems.push({
         code: 'TOO_MANY_NODES',
         nodeId: parentId,
-        message: `package ${parentId} 展开出 ${total} 个节点，超过上限 ${MAX_NODES_PER_PACKAGE}`,
+        message: `Package ${parentId} expanded ${total} nodes, exceeding the limit ${MAX_NODES_PER_PACKAGE}`,
       });
     }
   }
@@ -152,7 +152,7 @@ function stableCompare(left: string, right: string): number {
 
 export function topologicalOrder(nodes: readonly WorkNode[]): string[] {
   const problems = validateGraph(nodes);
-  if (problems.length > 0) throw new Error(problems.map((problem) => problem.message).join('；'));
+  if (problems.length > 0) throw new Error(problems.map((problem) => problem.message).join('; '));
 
   const waiting = new Map(nodes.map((node) => [node.id, new Set(node.dependsOn)]));
   const order: string[] = [];
@@ -162,7 +162,7 @@ export function topologicalOrder(nodes: readonly WorkNode[]): string[] {
       if (deps.size === 0) ready.push(id);
     }
     ready.sort(stableCompare);
-    if (ready.length === 0) throw new Error('依赖关系成环，无法排序');
+    if (ready.length === 0) throw new Error('Dependency cycle; cannot sort');
     for (const id of ready) {
       order.push(id);
       waiting.delete(id);

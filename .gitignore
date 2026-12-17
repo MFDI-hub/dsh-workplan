@@ -12,18 +12,18 @@ lib.bak.*/
 *.tgz
 docs/cc/T6-RECHECK-REPORT.md.bak
 
-# 一次性验证/取证目录（2026-11-04）
+# One-off verification/forensics directories (2026-11-04)
 _t1_guard_fix_20261104/
 _t2_ms2_evidence_20261104/
 _t3_release_20261104/
 _t7_release_20261104/
 
-# 2.5.4 定版（T7，2026-11-12，负责人裁决方案A）：四个取证目录含真实用户会话存档副本（约 11GB，隐私红线，永不提交）
+# 2.5.4 final release (T7, 2026-11-12, owner decision: Option A): the four forensics directories contain copies of real user session archives (about 11GB; privacy red line, never commit)
 reports/_r3_fix_t3_20261112/
 reports/_r3_repro_forensics_20261112/
 reports/_r3_root_cause_t2_20261112/
 reports/_t2_r3_rca_20261112/
-# 二进制/缓存/会话存档通用排除（不影响 package-lock.json）
+# Common exclusions for binaries/caches/session archives (does not affect package-lock.json)
 __pycache__/
 *.pyc
 *.sqlite
@@ -32,14 +32,14 @@ __pycache__/
 *.zstd
 *.jsonl.zstd
 session.lock
-# 无斜杠版本：同时覆盖名为 node_modules 的仓库外符号链接（git 视符号链接为文件，带斜杠模式不匹配）
+# Version without a trailing slash: also covers out-of-repo symlinks named node_modules (git treats symlinks as files, so patterns with a trailing slash do not match)
 node_modules
 
-# 构建输出（仅本地验证用）
+# Build outputs (local verification only)
 dist-tests-t*/
 dist-tests-final-t*/
 .tmp-agent*/
 
-# 3.2.9：本地会话日志/一次性探针，禁止进入发布提交
+# 3.2.9: local session logs/one-off probes, never include in release commits
 .t8-leaf-journal-*/
 scripts/_t1-*.mjs

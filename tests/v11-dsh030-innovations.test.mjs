@@ -1,10 +1,10 @@
-// 11.2.0 DSH 0.3.0-rc.1 原生深度创新专项验收测试：
-//   1) 零尾轮闭环：exec.concludeTurn() + tools.guard()；
-//   2) 动态最小能力白名单（allowlist + ToolGuidance 隐藏）+ 安全能力申领（防只读越权）；
-//   3) 四象限自适应诊断返修路由器（拥堵/热续跑/记忆拥挤/思维定势/max-tokens/能力申领）；
-//   4) 原生热续跑（continueChild + selectModel + sendMessage）；
-//   5) 连续流式事件驱动 Work-Stealing DAG 池（消除波次木桶效应）；
-//   6) DSH 0.3.0-rc.1 原生契约（host:'independent' / isConcurrencySafe / maxDepth:0 / tokenMeter）。
+// 11.2.0 Dedicated acceptance tests for DSH 0.3.0-rc.1 native deep innovations:
+//   1) Zero-tail-turn loop: exec.concludeTurn() + tools.guard();
+//   2) Dynamic minimal capability allowlist (allowlist + ToolGuidance hiding) + safe capability requests (prevents read-only privilege escalation);
+//   3) Four-quadrant adaptive diagnostic repair router (congestion/hot continuation/memory crowding/fixation/max-tokens/capability requests);
+//   4) Native hot continuation (continueChild + selectModel + sendMessage);
+//   5) Continuous streaming event-driven Work-Stealing DAG pool (removes the wave barrel effect);
+//   6) DSH 0.3.0-rc.1 native contracts (host:'independent' / isConcurrencySafe / maxDepth:0 / tokenMeter).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,19 +30,19 @@ function makeNode(overrides = {}) {
     id: 'P1',
     kind: 'package',
     parentId: null,
-    title: '撰写说明文档',
-    goal: '把接口文档写入 out/doc.md',
+    title: 'Write documentation',
+    goal: 'Write the API docs to out/doc.md',
     inputs: [],
     deliverable: 'out/doc.md',
-    acceptance: [{ id: 'A1', text: 'out/doc.md 存在', check: { kind: 'file', path: 'out/doc.md', minBytes: 1 } }],
+    acceptance: [{ id: 'A1', text: 'out/doc.md exists', check: { kind: 'file', path: 'out/doc.md', minBytes: 1 } }],
     quality: [],
     dependsOn: [],
     readOnly: false,
     workload: 'small',
     taskKind: 'doc',
-    steps: ['整理要点', '落盘文档'],
+    steps: ['Organize key points', 'Write the document to disk'],
     effort: 'low',
-    effortReason: '文档任务',
+    effortReason: 'Documentation task',
     effortSource: 'model',
     budget: { maxTokens: 20000, reserveTokens: 2000, reserved: 0, used: 0, estimated: 0, requests: 0, cacheRead: 0, cacheWrite: 0 },
     state: 'ready',
@@ -58,7 +58,7 @@ function makeNode(overrides = {}) {
   };
 }
 
-test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeTurn() + 挂单调 guard', async () => {
+test('DSH 0.3.0-rc.1 innovation 1: dsh_workplan_report verification immediately calls concludeTurn() + installs a monotonic guard', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp-conclude-'));
   try {
     writeFileSync(join(dir, 'ok.txt'), 'verified content', 'utf8');
@@ -74,9 +74,9 @@ test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeT
     const service = new WorkplanService10(ctx, { storeDir: join(dir, 'store'), planApproval: false }, join(dir, 'store'));
     const tools = createWorkplanTools10(service);
 
-    // 验证所有工具声明 host: 'independent'，只读工具声明 isConcurrencySafe
+    // Verify that every tool declares host: 'independent' and that read-only tools declare isConcurrencySafe
     for (const tool of tools) {
-      assert.equal(tool.host, 'independent', `${tool.name} 必须声明 host: 'independent'`);
+      assert.equal(tool.host, 'independent', `${tool.name} must declare host: 'independent'`);
     }
     const statusTool = tools.find((t) => t.name === 'dsh_workplan_status');
     const learnTool = tools.find((t) => t.name === 'dsh_workplan_learn');
@@ -86,7 +86,7 @@ test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeT
     const reportTool = tools.find((t) => t.name === 'dsh_workplan_report');
     const node = makeNode({
       deliverable: 'ok.txt',
-      acceptance: [{ id: 'A1', text: 'ok.txt 存在', check: { kind: 'file', path: 'ok.txt', minBytes: 5 } }],
+      acceptance: [{ id: 'A1', text: 'ok.txt exists', check: { kind: 'file', path: 'ok.txt', minBytes: 5 } }],
       nonce: 'nonce-ok',
     });
     const plan = {
@@ -121,7 +121,7 @@ test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeT
     };
 
     const res = await reportTool.execute(
-      { action: 'done', nonce: 'nonce-ok', summary: '已完成', artifacts: [{ path: 'ok.txt', bytes: 16 }] },
+      { action: 'done', nonce: 'nonce-ok', summary: 'Completed', artifacts: [{ path: 'ok.txt', bytes: 16 }] },
       {
         agent: childAgent,
         concludeTurn: () => {
@@ -132,15 +132,15 @@ test('DSH 0.3.0-rc.1 创新 1：dsh_workplan_report 核验通过立即 concludeT
 
     assert.equal(res.ok, true);
     assert.equal(res.accepted, true);
-    assert.equal(concluded, true, '核验通过必须立即调用 exec.concludeTurn() 省掉尾轮');
-    assert.equal(typeof installedGuard, 'function', '核验通过必须安装单调 guard');
-    assert.match(installedGuard({ name: 'bash' }), /已验收结项/);
+    assert.equal(concluded, true, 'A passing verification must immediately call exec.concludeTurn() to save the tail turn');
+    assert.equal(typeof installedGuard, 'function', 'A passing verification must install a monotonic guard');
+    assert.match(installedGuard({ name: 'bash' }), /accepted/i);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('DSH 0.3.0-rc.1 创新 2：动态最小能力白名单（含跳过 run_code、只读隔离与 escalate 安全申领）', () => {
+test('DSH 0.3.0-rc.1 innovation 2: dynamic minimal capability allowlist (including skipping run_code, read-only isolation, and safe escalate requests)', () => {
   const hostUniverse = [
     'read',
     'write',
@@ -156,23 +156,23 @@ test('DSH 0.3.0-rc.1 创新 2：动态最小能力白名单（含跳过 run_code
     'run_code',
   ];
 
-  // 1) 纯文档写作节点：只放行 read/write/edit/dsh_workplan_report，不给 bash/web/agent_team/run_code
+  // 1) Pure document-writing node: allow only read/write/edit/dsh_workplan_report; do not give bash/web/agent_team/run_code
   const docNode = makeNode({ taskKind: 'doc', readOnly: false });
   const docAllow = computeChildAllowlist(docNode, hostUniverse);
   assert.deepEqual(docAllow, ['dsh_workplan_report', 'edit', 'read', 'write']);
 
-  // 2) 只读联网调研节点：放行 read/web_search/web_fetch/dsh_workplan_report，物理剥离 write/edit/bash
+  // 2) Read-only online research node: allow read/web_search/web_fetch/dsh_workplan_report; physically strip write/edit/bash
   const researchNode = makeNode({
     taskKind: 'analysis',
     readOnly: true,
-    title: '联网检索最新财报',
-    goal: '搜索官网最新公告并整理摘要',
-    deliverable: '调研摘要',
+    title: 'Search online for the latest financial reports',
+    goal: 'Search the official site for the latest announcements and compile a summary',
+    deliverable: 'research-summary',
   });
   const researchAllow = computeChildAllowlist(researchNode, hostUniverse);
   assert.deepEqual(researchAllow, ['dsh_workplan_report', 'read', 'web_fetch', 'web_search']);
 
-  // 3) restrictChildTools 优先调用 tools.restrict({ allow })
+  // 3) restrictChildTools prefers to call tools.restrict({ allow })
   let capturedPolicy = null;
   const mockAgent = {
     id: 'child-allow',
@@ -190,10 +190,10 @@ test('DSH 0.3.0-rc.1 创新 2：动态最小能力白名单（含跳过 run_code
   assert.deepEqual(capturedPolicy, { allow: ['dsh_workplan_report', 'edit', 'read', 'write'] });
 });
 
-test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全部 6 条路由路径', () => {
+test('DSH 0.3.0-rc.1 innovation 3: the four-quadrant adaptive diagnostic repair router covers all 6 routing paths', () => {
   const node = makeNode({ readOnly: true });
 
-  // 象限 0：429 限流 → congestion_backoff，不升档
+  // Quadrant 0: 429 rate limiting → congestion_backoff, no tier increase
   const r0 = routeRepair({
     node,
     failureKind: 'rate_limit',
@@ -207,11 +207,11 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
   assert.equal(r0.route, 'congestion_backoff');
   assert.equal(r0.nextEffort, 'low');
 
-  // 能力申领：只读节点申请 web+write → 仅批准 web，拒绝 write，且不升档
+  // Capability request: a read-only node asks for web+write → approve only web, reject write, and do not raise the tier
   const rCap = routeRepair({
     node,
     failureKind: 'quality_gap',
-    gaps: ['需要联网'],
+    gaps: ['needs internet access'],
     previousGapFingerprints: [],
     canContinue: false,
     currentEffort: 'low',
@@ -223,11 +223,11 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
   assert.deepEqual(rCap.grantedCapabilities, ['web']);
   assert.equal(rCap.nextEffort, 'low');
 
-  // 象限 1：局部缺口 + 记忆占用率 28% (<55%) + 可延续 → inline_hot
+  // Quadrant 1: local gaps + memory usage 28% (<55%) + continuable → inline_hot
   const r1 = routeRepair({
     node,
     failureKind: 'quality_gap',
-    gaps: ['缺少关键字段 summary'],
+    gaps: ['missing key field summary'],
     previousGapFingerprints: [],
     pressure: { pressureTokens: 28_000, contextWindow: 100_000, ratio: 0.28 },
     canContinue: true,
@@ -237,13 +237,13 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
   });
   assert.equal(r1.route, 'inline_hot');
   assert.equal(r1.nextEffort, 'medium');
-  assert.ok(r1.hotPrompt?.includes('原地补改'));
+  assert.ok(r1.hotPrompt?.includes('In-place repair'));
 
-  // 象限 2a：记忆占用率 68% (≥55%) → clean_slate_distilled（蒸馏避坑备忘录重启）
+  // Quadrant 2a: memory usage 68% (≥55%) → clean_slate_distilled (distill a pitfall memo and restart)
   const r2a = routeRepair({
     node,
     failureKind: 'quality_gap',
-    gaps: ['缺少关键字段 summary'],
+    gaps: ['missing key field summary'],
     previousGapFingerprints: [],
     pressure: { pressureTokens: 68_000, contextWindow: 100_000, ratio: 0.68 },
     canContinue: true,
@@ -252,14 +252,14 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
     maxAttempts: 3,
   });
   assert.equal(r2a.route, 'clean_slate_distilled');
-  assert.ok(r2a.distilledMemo?.includes('前人踩坑'));
+  assert.ok(r2a.distilledMemo?.includes('Pitfalls hit before'));
 
-  // 象限 2b：同一缺口指纹重复出现（思维定势）→ 即使记忆占用率低也强制 clean_slate_distilled
-  const fp = gapFingerprint(['缺少关键字段 summary']);
+  // Quadrant 2b: the same gap fingerprint repeats (fixation) → force clean_slate_distilled even when memory usage is low
+  const fp = gapFingerprint(['missing key field summary']);
   const r2b = routeRepair({
     node,
     failureKind: 'quality_gap',
-    gaps: ['缺少关键字段 summary'],
+    gaps: ['missing key field summary'],
     previousGapFingerprints: [fp],
     pressure: { pressureTokens: 15_000, contextWindow: 100_000, ratio: 0.15 },
     canContinue: true,
@@ -268,14 +268,14 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
     maxAttempts: 3,
   });
   assert.equal(r2b.route, 'clean_slate_distilled');
-  assert.match(r2b.reason, /思维定势/);
+  assert.match(r2b.reason, /fixation/i);
 
-  // 象限 3：max-tokens 截断 → escalate_budget
+  // Quadrant 3: max-tokens truncation → escalate_budget
   const r3 = routeRepair({
     node,
     failureKind: 'quality_gap',
     stopReason: 'max-tokens',
-    gaps: ['输出截断'],
+    gaps: ['output truncated'],
     previousGapFingerprints: [],
     canContinue: true,
     currentEffort: 'medium',
@@ -286,33 +286,33 @@ test('DSH 0.3.0-rc.1 创新 3：四象限自适应诊断返修路由器覆盖全
   assert.equal(r3.nextEffort, 'high');
 });
 
-test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效应 + 热续跑端到端闭环', async () => {
+test('DSH 0.3.0-rc.1 innovation 4: continuous streaming Work-Stealing scheduling removes the barrel effect + hot-continuation end-to-end loop', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp-stream-'));
   try {
     const plan = createPlan10({
       sessionId: 's-stream',
       cwd: dir,
-      task: '并行执行 A/B，C 依赖 A',
-      intent: '验证 Work-Stealing 连续流式调度',
+      task: 'Run A/B in parallel; C depends on A',
+      intent: 'Verify Work-Stealing continuous streaming scheduling',
       requirements: [
-        { id: 'R1', text: '完成 A', source: 'user' },
-        { id: 'R2', text: '完成 B', source: 'user' },
-        { id: 'R3', text: '完成 C', source: 'user' },
+        { id: 'R1', text: 'Complete A', source: 'user' },
+        { id: 'R2', text: 'Complete B', source: 'user' },
+        { id: 'R3', text: 'Complete C', source: 'user' },
       ],
       packages: [
         {
-          title: '任务A',
-          goal: '快任务 A',
+          title: 'Task A',
+          goal: 'Fast task A',
           inputs: [],
           deliverable: 'a.txt',
-          acceptance: [{ id: 'A1', text: '完成 A' }],
+          acceptance: [{ id: 'A1', text: 'Complete A' }],
           quality: [],
           readOnly: false,
           workload: 'small',
           taskKind: 'doc',
           difficulty: 1,
           effort: 'low',
-          effortReason: '快任务',
+          effortReason: 'Fast task',
           covers: ['R1'],
           steps: [],
           dependsOn: [],
@@ -321,18 +321,18 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
           dependsOnLanes: [],
         },
         {
-          title: '任务B',
-          goal: '慢任务 B',
+          title: 'Task B',
+          goal: 'Slow task B',
           inputs: [],
           deliverable: 'b.txt',
-          acceptance: [{ id: 'A1', text: '完成 B' }],
+          acceptance: [{ id: 'A1', text: 'Complete B' }],
           quality: [],
           readOnly: false,
           workload: 'small',
           taskKind: 'doc',
           difficulty: 1,
           effort: 'low',
-          effortReason: '慢任务',
+          effortReason: 'Slow task',
           covers: ['R2'],
           steps: [],
           dependsOn: [],
@@ -341,18 +341,18 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
           dependsOnLanes: [],
         },
         {
-          title: '任务C',
-          goal: '依赖 A 的快任务 C',
+          title: 'Task C',
+          goal: 'Fast task C that depends on A',
           inputs: ['a.txt'],
           deliverable: 'c.txt',
-          acceptance: [{ id: 'A1', text: '完成 C' }],
+          acceptance: [{ id: 'A1', text: 'Complete C' }],
           quality: [],
           readOnly: false,
           workload: 'small',
           taskKind: 'doc',
           difficulty: 1,
           effort: 'low',
-          effortReason: '下游快任务',
+          effortReason: 'Downstream fast task',
           covers: ['R3'],
           steps: [],
           dependsOn: [0],
@@ -380,7 +380,7 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
             pressure: { pressureTokens: 10_000, contextWindow: 100_000, ratio: 0.1 },
             report: {
               status: 'partial',
-              summary: '缺一条',
+              summary: 'missing one item',
               checks: [],
               artifacts: [],
               commands: [],
@@ -395,14 +395,14 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
           await new Promise((r) => setTimeout(r, 140));
           timeline.push(`end:${node.id}`);
           return {
-            report: { status: 'done', summary: 'B完成', checks: [{ id: 'A1', criterion: '完成 B', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+            report: { status: 'done', summary: 'B completed', checks: [{ id: 'A1', criterion: 'Complete B', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
             usage: { requests: 1, inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedTokens: 0 },
           };
         }
         await new Promise((r) => setTimeout(r, 15));
         timeline.push(`end:${node.id}`);
         return {
-          report: { status: 'done', summary: 'C完成', checks: [{ id: 'A1', criterion: '完成 C', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+          report: { status: 'done', summary: 'C completed', checks: [{ id: 'A1', criterion: 'Complete C', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
           usage: { requests: 1, inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedTokens: 0 },
         };
       },
@@ -411,10 +411,10 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
         assert.equal(childId, 'child-p1');
         assert.equal(node.id, 'P1');
         assert.equal(nextEffort, 'medium');
-        assert.ok(repairPrompt.includes('原地补改'));
+        assert.ok(repairPrompt.includes('In-place repair'));
         return {
           childId,
-          report: { status: 'done', summary: 'A热补改完成', checks: [{ id: 'A1', criterion: '完成 A', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+          report: { status: 'done', summary: 'A hot in-place repair completed', checks: [{ id: 'A1', criterion: 'Complete A', result: 'pass', evidence: 'ok' }], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
           usage: { requests: 1, inputTokens: 50, outputTokens: 30, cacheReadTokens: 80, cacheWriteTokens: 0, estimatedTokens: 0 },
         };
       },
@@ -426,7 +426,7 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
         verify: (_node, report) =>
           report.status === 'done'
             ? { passed: true, checks: report.checks, gaps: [], evidenceOk: true }
-            : { passed: false, checks: [], gaps: ['缺少关键摘要'], evidenceOk: false },
+            : { passed: false, checks: [], gaps: ['missing key summary'], evidenceOk: false },
       },
       merge: () => {
         throw new Error('no merge expected');
@@ -437,16 +437,16 @@ test('DSH 0.3.0-rc.1 创新 4：连续流式 Work-Stealing 调度消除木桶效
     });
 
     assert.equal(summary.state, 'done');
-    assert.equal(hotContinueCalled, true, 'P1 应走原地热续跑而非重新派活');
+    assert.equal(hotContinueCalled, true, 'P1 should take the hot in-place continuation rather than dispatching new work');
     const cStart = timeline.indexOf('start:P3');
     const bEnd = timeline.indexOf('end:P2');
-    assert.ok(cStart >= 0 && bEnd >= 0 && cStart < bEnd, `Work-Stealing 应让 P3 在慢任务 P2 结束前启动：${timeline.join(' -> ')}`);
+    assert.ok(cStart >= 0 && bEnd >= 0 && cStart < bEnd, `Work-Stealing should let P3 start before the slow task P2 finishes: ${timeline.join(' -> ')}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('DSH 0.3.0-rc.1 创新 5：startActivation 显式传 maxDepth:0 防套娃 + tokenMeter 压力读取', async () => {
+test('DSH 0.3.0-rc.1 innovation 5: startActivation explicitly passes maxDepth:0 to prevent nesting + tokenMeter pressure read', async () => {
   let capturedSpec = null;
   const mockSession = { id: 'child-depth', snapshotEvents: () => [] };
   const ctx = {
@@ -511,6 +511,6 @@ test('DSH 0.3.0-rc.1 创新 5：startActivation 显式传 maxDepth:0 防套娃 +
   });
 
   const res = await executor.run(makeNode({ nonce: 'n-1' }), 'brief');
-  assert.equal(capturedSpec.maxDepth, 0, '支持 depthLimit 时必须传 maxDepth: 0 从内核物理防套娃');
+  assert.equal(capturedSpec.maxDepth, 0, 'When depthLimit is supported, maxDepth: 0 must be passed to prevent nesting at the kernel level');
   assert.equal(res.pressure?.pressureTokens, 40_000);
 });

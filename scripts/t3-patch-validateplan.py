@@ -10,12 +10,12 @@ old = """  checkPlanGraph(plan, errors)
 new = """  const allowedEfforts = options && options.allowedEfforts ? options.allowedEfforts : null
   if (allowedEfforts !== null && Array.isArray(raw.stages)) {
     /*
-     * [2.3.9][T3/llm-rules] 模型感知的校验收窄（用户要求 1/2，主 Agent 口径）：
-     * 五档仍是存储全集（不得删档），但调用方传入当前模型家族等级集合时，
-     * 规划器**显式写出**的集合外档位拒绝并点名字段——错误经重试回路回喂
-     * 规划器自纠，属于事前约束而非派发后静默钳制。缺失档位不在此拦（由
-     * readSubtasks 回落 high、派发侧静态收窄带 qwen-rule 留痕降级）；未传
-     * options 的调用（回放/旧路径）零行为变化。
+     * [2.3.9][T3/llm-rules] Model-aware validation narrowing (user requirements 1/2, main-agent stance):
+     * The five tiers remain the full storage set (a tier must not be removed), but when the caller passes the current model family's tier set,
+     * tiers outside that set that the planner **explicitly writes** are rejected and the field is named — the error is fed back through the retry loop
+     * so the planner corrects itself; this is an up-front constraint rather than silent clamping after dispatch. Missing tiers are not blocked here (by
+     * readSubtasks falling back to high, the dispatch side statically narrowing with a qwen-rule downgrade recorded); calls that do not pass
+     * options (replay/old paths) have zero behavior change.
      */
     for (let stageIndex = 0; stageIndex < raw.stages.length; stageIndex += 1) {
       const stage = raw.stages[stageIndex]
@@ -27,7 +27,7 @@ new = """  const allowedEfforts = options && options.allowedEfforts ? options.al
         if (effort !== undefined && effort !== null
           && !(typeof effort === 'string' && allowedEfforts.includes(effort))) {
           push(errors, `stages[${stageIndex}].subtasks[${subtaskIndex}].reasoningEffort`,
-            `"${String(effort)}" 不在当前模型家族的推理等级集合 {${allowedEfforts.join(' / ')}} 内（qwen 系仅 low / medium / xhigh；非 qwen 系仅 low / high / max），必须改用集合内档位或删除该字段`)
+            `"${String(effort)}" is not in the reasoning tier set {${allowedEfforts.join(' / ')}} for the current model family (qwen family: low / medium / xhigh only; non-qwen family: low / high / max only); use a tier from the set or delete this field`)
         }
       }
     }

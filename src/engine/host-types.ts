@@ -1,14 +1,14 @@
-// 11.4.0 宿主契约：面向 DSH 0.3.0-rc.1 原生能力（最小结构声明，兼容安全降级）。
+// 11.4.0 Host contract: built for DSH 0.3.0-rc.1 native capabilities (minimal structural declarations, safe degradation).
 //
-// 设计纪律：
-//   1) 只声明真正用到的字段，不复制宿主内部实现；宿主多给的字段一律不关心；
-//   2) 可选能力显式写 `?`，缺失时由 capabilities/adapters 平滑回退；
-//   3) 原生对接 DSH 0.3.0-rc.1：exec.concludeTurn()、tools.restrict({ allow })、tools.guard()、
-//      subagents.sendMessage/selectModel/maxDepth、tokenMeter.contextPressure、
-//      subagent/start|end、agent/turn-stopping、agent/disposed、tools/result；
-//   4) 禁止 as never 强制类型逃逸。
+// Design discipline:
+//   1) Declare only the fields actually used; do not copy host internals; ignore any extra fields the host provides;
+//   2) Mark optional capabilities explicitly with `?`; capabilities/adapters degrade gracefully when they are missing;
+//   3) Native integration with DSH 0.3.0-rc.1: exec.concludeTurn(), tools.restrict({ allow }), tools.guard(),
+//      subagents.sendMessage/selectModel/maxDepth, tokenMeter.contextPressure,
+//      subagent/start|end, agent/turn-stopping, agent/disposed, tools/result;
+//   4) Do not use as never to force type escape hatches.
 
-/* ───────────────────────── 一、JSON Schema 与工具定义 ───────────────────────── */
+/* ───────────────────────── I. JSON Schema and tool definitions ───────────────────────── */
 
 export type JsonSchema = {
   type?: string;
@@ -29,9 +29,9 @@ export interface ToolRunContext {
   signal?: AbortSignal;
   agent?: Agent;
   callId?: string;
-  /** DSH 0.3.0-rc.1 原生：标记本工具成功后立即结束当前代理回合（零尾轮闭环） */
+  /** DSH 0.3.0-rc.1 native: marks that this tool ends the current agent turn immediately after success (zero-tail-turn closure) */
   concludeTurn?: () => void;
-  /** DSH 0.3.0-rc.1 原生：挂载延后上下文到工具结果之后 */
+  /** DSH 0.3.0-rc.1 native: attach deferred context after the tool result */
   deferContext?: (context: UserMessage) => void;
   [key: string]: unknown;
 }
@@ -47,16 +47,16 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>;
   output: ToolOutputDefinition;
   execute: (args: unknown, exec: ToolRunContext) => Promise<unknown>;
-  /** DSH 0.3.0-rc.1 原生：'independent' 表明不绑定宿主机，远程 SSH 执行主机也可调用 */
+  /** DSH 0.3.0-rc.1 native: 'independent' means it is not bound to the host, so remote SSH execution hosts can call it too */
   host?: 'bound' | 'explicit' | 'independent';
-  /** DSH 0.3.0-rc.1 原生：纯同步声明此工具调用是否可与同批兄弟调用并发 */
+  /** DSH 0.3.0-rc.1 native: purely synchronous declaration of whether this tool call can run concurrently with sibling calls in the same batch */
   isConcurrencySafe?: (args: unknown) => boolean;
   deferLoading?: true;
   timeoutMs?: number;
   [key: string]: unknown;
 }
 
-/* ───────────────────────── 二、会话、代理、模型 ───────────────────────── */
+/* ───────────────────────── II. Sessions, agents, models ───────────────────────── */
 
 export interface SessionHeader {
   parentSession?: string;
@@ -94,9 +94,9 @@ export interface ToolExecutionLike {
 export interface ToolsService {
   register(tool: ToolDefinition): () => void;
   restrict?(policy: { allow?: readonly string[]; deny?: readonly string[] }): () => void;
-  /** DSH 0.3.0-rc.1 原生：查询当前作用域可见的工具列表 */
+  /** DSH 0.3.0-rc.1 native: query the list of tools visible in the current scope */
   getAll?(scope?: unknown): ReadonlyArray<{ name: string }>;
-  /** DSH 0.3.0-rc.1 原生：单调执行守卫，返回拒绝理由后不可被后续监听器翻盘 */
+  /** DSH 0.3.0-rc.1 native: monotonic execution guard; once a rejection reason is returned, later listeners cannot overturn it */
   guard?(guard: (exec: ToolExecutionLike) => string | { readonly reason: string } | undefined): () => void;
 }
 
@@ -118,7 +118,7 @@ export interface AgentsService {
   get(id: string): Agent | undefined;
 }
 
-/* ───────────────────────── 三、消息 ───────────────────────── */
+/* ───────────────────────── III. Messages ───────────────────────── */
 
 export interface MessageSource {
   kind: string;
@@ -138,7 +138,7 @@ export interface LlmMessage {
   content: ContentBlock[];
 }
 
-/* ───────────────────────── 四、模型流式调用 ───────────────────────── */
+/* ───────────────────────── IV. Streaming model calls ───────────────────────── */
 
 export interface TokenUsage {
   inputTokens?: number;
@@ -195,7 +195,7 @@ export interface LlmService {
   ): Promise<{ reasoning?: { efforts?: ReadonlyArray<{ id?: unknown }> } } | undefined>;
 }
 
-/* ───────────────────────── 五、子代理（兼容扁平与嵌套契约） ───────────────────────── */
+/* ───────────────────────── V. Subagents (compatible with flat and nested contracts) ───────────────────────── */
 
 export type SubagentStopReason = 'completed' | 'aborted' | 'error' | 'max-tokens' | 'refusal';
 
@@ -219,7 +219,7 @@ export interface SubagentActivation {
   dispose(): Promise<void>;
 }
 
-/** DSH 0.2.3-alpha.4 扁平 startActivation 入参 */
+/** DSH 0.2.3-alpha.4 flat startActivation input */
 export interface SubagentStartRequest {
   provider?: string;
   label: string;
@@ -236,7 +236,7 @@ export interface SubagentStartRequest {
   signal: AbortSignal;
 }
 
-/** 新版 DSH 嵌套 startActivation 入参 */
+/** Newer DSH nested startActivation input */
 export interface SubagentStartSpecNested {
   provider: string;
   label: string;
@@ -264,21 +264,21 @@ export interface SubagentsService {
   startActivation(request: SubagentStartSpec): Promise<SubagentActivation>;
   interrupt?(targetSessionId: string, authority: SubagentInterruptAuthority): void;
   capacityOf?(caller: Agent): SubagentCapacity;
-  /** DSH 0.3.0-rc.1 原生：向同树内可延续子代理发送热上下文续跑消息 */
+  /** DSH 0.3.0-rc.1 native: send a hot-context continuation message to a continuable subagent in the same tree */
   sendMessage?(
     sender: Agent,
     targetId: string,
     content: ContentBlock[],
     options: { signal: AbortSignal },
   ): Promise<string>;
-  /** DSH 0.3.0-rc.1 原生：为可延续子代理原地切换模型或升级推理档位 */
+  /** DSH 0.3.0-rc.1 native: switch the model in place or raise the reasoning effort for a continuable subagent */
   selectModel?(
     childId: string,
     selection: Readonly<ModelSelection>,
     authority: SubagentInterruptAuthority,
     signal: AbortSignal,
   ): Promise<ModelSelection>;
-  /** DSH 0.3.0-rc.1 原生：查询指定 provider 的能力声明 */
+  /** DSH 0.3.0-rc.1 native: query the capability declaration of the specified provider */
   getProvider?(name: string): { capabilities?: { depthLimit?: boolean; outputSchema?: boolean; agentOptions?: boolean }; continuable?: boolean } | undefined;
   [key: string]: unknown;
 }
@@ -305,7 +305,7 @@ export interface TokenMeterService {
   };
 }
 
-/* ───────────────────────── 六、系统提示 ───────────────────────── */
+/* ───────────────────────── VI. System prompt ───────────────────────── */
 
 export interface AssembleContext {
   session?: Session;
@@ -327,11 +327,11 @@ export interface SystemPromptService {
     text: string | ((context: AssembleContext) => string);
     interpolate?: boolean;
   }): () => void;
-  /** DSH 0.3.0-rc.1 原生：在当前代理作用域抑制非必需运行时上下文快照 */
+  /** DSH 0.3.0-rc.1 native: suppress the non-essential runtime context snapshot in the current agent scope */
   suppressRuntimeContext?(): () => void;
 }
 
-/* ───────────────────────── 七、网页路由 ───────────────────────── */
+/* ───────────────────────── VII. Web routes ───────────────────────── */
 
 export interface HttpRequest {
   method?: string;
@@ -358,7 +358,7 @@ export interface WebServerService {
   register(route: WebRoute): () => void;
 }
 
-/* ───────────────────────── 八、会话日志 / 工作区 / 工作目录 ───────────────────────── */
+/* ───────────────────────── VIII. Session log / workspace / working directory ───────────────────────── */
 
 export interface LiveSessionLike {
   id: string;
@@ -382,7 +382,7 @@ export interface WorkingDirectoryService {
   environment?(session: Session): { id: string; cwd: string } | undefined;
 }
 
-/* ───────────────────────── 九、原生问答 ───────────────────────── */
+/* ───────────────────────── IX. Native questions ───────────────────────── */
 
 export interface QuestionOption {
   label: string;
@@ -417,7 +417,7 @@ export interface UserQuestionsService {
   ): Promise<QuestionAnswer | { pending: true; callId: string }>;
 }
 
-/* ───────────────────────── 十、生命周期钩子 ───────────────────────── */
+/* ───────────────────────── X. Lifecycle hooks ───────────────────────── */
 
 export interface PreStepPayload {
   agent: Agent;
@@ -512,7 +512,7 @@ export interface DshContext {
   logger?: DshLogger;
 }
 
-/* ───────────────────────── 十一、纯文本提取 ───────────────────────── */
+/* ───────────────────────── XI. Plain-text extraction ───────────────────────── */
 
 function isTextBlock(block: unknown): block is { type: 'text'; text: string } {
   if (!block || typeof block !== 'object') return false;

@@ -1,17 +1,20 @@
 /**
- * 派生计数可执行证明（开发期证据，不进入发布物）。
+ * Executable proof for derived counts (development-time evidence; not shipped).
  *
- * 目的：用**真实的 1.4.2 缺陷数据**证明 `src/plan.ts` 里已发布的派生方案可以消除
- * T2 报告的 4 条缺陷，并且把“同一报文自相矛盾”变成不可表示的状态。
+ * Purpose: use **real 1.4.2 defect data** to prove that the derivation scheme already shipped
+ * in `src/plan.ts` eliminates the 4 defects reported by T2 and makes "a self-contradictory
+ * message" an unrepresentable state.
  *
- * 该脚本直接导入**已发布的实现**（`src/plan.ts`），不是设计稿副本：1.4.3 起不再维护
- * 第二份算法实现（`docs/design-derived-counts.reference.ts` 已删除），避免“设计与实现
- * 各算一套”重新变成双真相源。
+ * This script imports the **shipped implementation** directly (`src/plan.ts`), not a copy of
+ * the design: starting in 1.4.3 no second algorithm implementation is maintained
+ * (`docs/design-derived-counts.reference.ts` was deleted), avoiding "design and implementation
+ * each computing their own answer" becoming a dual source of truth again.
  *
- * 运行：
+ * Run:
  *   node --experimental-strip-types scripts/prove-derived-counts.ts
  *
- * 断言失败会抛错并以非 0 退出；全部通过打印 [PASS] 行与汇总。
+ * A failed assertion throws and exits non-zero; when everything passes it prints [PASS] lines
+ * and a summary.
  */
 
 import assert from 'node:assert/strict'
@@ -42,9 +45,9 @@ function entry(
   return {
     subtaskId,
     stageId: 'S1',
-    title: `步骤 ${subtaskId}`,
+    title: `Step ${subtaskId}`,
     department: 'engineering',
-    role: '工程师',
+    role: 'Engineer',
     status,
     progress,
     childId: status === 'in_progress' ? `child-${subtaskId}` : null,
@@ -56,24 +59,24 @@ function entry(
   }
 }
 
-/** D1/D2：并发波中途，缓存 stats 停留在波首，statuses 已经是实时。 */
+/** D1/D2: midway through a concurrent wave, cached stats remain at the start of the wave while statuses are already live. */
 function scenarioConcurrentWave(): void {
   const liveStatuses: StatusEntry[] = [
     entry('design', 'in_progress', 10, { department: 'design' }),
     entry('engineering', 'done', 100, { department: 'engineering' }),
     entry('qa', 'done', 100, { department: 'qa' }),
   ]
-  // 原始会话 payload 中被冻住的 stats（波首快照）：done=1, inProgress=0, pending=2, progress=33。
+  // Stats frozen in the original session payload (wave-start snapshot): done=1, inProgress=0, pending=2, progress=33.
   const frozenStats = { total: 3, done: 1, blocked: 0, inProgress: 0, pending: 2, progress: 33 }
 
   const snapshot = derivePlanSnapshot(liveStatuses)
   assert.deepEqual(snapshot.stats, { total: 3, done: 2, blocked: 0, inProgress: 1, pending: 0, progress: 70 })
-  pass(`D1 同一 statuses 派生出正确计数 ${JSON.stringify(snapshot.stats)}`)
+  pass(`D1 the same statuses derive the correct counts ${JSON.stringify(snapshot.stats)}`)
 
   assert.notDeepEqual(snapshot.stats, frozenStats)
   assert.notEqual(snapshot.stats.done, frozenStats.done)
   assert.notEqual(snapshot.stats.inProgress, frozenStats.inProgress)
-  pass('D2 被冻住的 stats 与实时 statuses 不可能再同时出现在一个报文里（派生结果唯一）')
+  pass('D2 frozen stats and live statuses can no longer appear in the same message (the derived result is unique)')
 
   const departments = snapshot.departments
   assert.deepEqual(departments.find((item) => item.id === 'design'), {
@@ -85,18 +88,18 @@ function scenarioConcurrentWave(): void {
   })
   assert.equal(departments.reduce((sum, item) => sum + item.done, 0), snapshot.stats.done)
   assert.equal(departments.reduce((sum, item) => sum + item.inProgress, 0), snapshot.stats.inProgress)
-  pass('D2 分母（departments）与分子（stats）来自同一次遍历，逐部门求和等于全局计数')
+  pass('D2 the denominator (departments) and numerator (stats) come from the same traversal; per-department sums equal the global counts')
   assert.deepEqual(aggregateInvariantViolations(snapshot), [])
 }
 
-/** D3：预算暂停把 T12 留成 pending + progress=100 + childId/startedAt 残留。 */
+/** D3: a budget pause leaves T12 as pending + progress=100 with childId/startedAt left over. */
 function scenarioBudgetPause(): void {
   const statuses: StatusEntry[] = []
   for (let index = 1; index <= 11; index += 1) statuses.push(entry(`T${index}`, 'done', 100))
   statuses.push(entry('T12', 'pending', 100, {
     childId: '41bcef5d-stale',
     startedAt: 1_763_000_000_000,
-    error: '本轮预算用尽，等待续跑',
+    error: 'Budget for this round is exhausted; waiting to resume',
     summary: '',
   }))
 
@@ -108,25 +111,26 @@ function scenarioBudgetPause(): void {
   assert.equal(t12.childId, null)
   assert.equal(t12.startedAt, null)
   assert.equal(t12.finishedAt, null)
-  assert.equal(t12.error, '本轮预算用尽，等待续跑')
-  pass('D3 暂停条目被规范化为 pending + progress=0 + 无 childId/startedAt，错误提示保留')
+  assert.equal(t12.error, 'Budget for this round is exhausted; waiting to resume')
+  pass('D3 the paused entry is normalised to pending + progress=0 + no childId/startedAt, while the error message is preserved')
 
   assert.deepEqual(snapshot.stats, { total: 12, done: 11, blocked: 0, inProgress: 0, pending: 1, progress: 92 })
   /*
-   * 1.4.2 的 computeStats 直接把每条 item.progress 求平均，不看 status：
-   * 11 个 done(100) + 1 个残留 100 的 pending ⇒ 1200/12 = 100%。这里用局部函数
-   * 复刻**旧公式**，而不是调用 src/plan.ts 的 computeStats —— 后者在 1.4.3 已是
-   * derivePlanSnapshot 的别名，调用它只会得到 92，无法再证明旧缺陷。
+   * 1.4.2's computeStats averaged each item.progress directly, ignoring status:
+   * 11 done(100) + 1 pending still carrying 100 ⇒ 1200/12 = 100%. A local function here
+   * reproduces the **old formula** instead of calling computeStats from src/plan.ts — the latter
+   * is an alias of derivePlanSnapshot in 1.4.3, so calling it only yields 92 and can no longer
+   * prove the old defect.
    */
   const legacyFormula = (items: StatusEntry[]): number =>
     items.length === 0 ? 0 : Math.round(items.reduce((sum, item) => sum + Number(item.progress ?? 0), 0) / items.length)
-  assert.equal(legacyFormula(statuses), 100, '1.4.2 的公式确实把 pending 残留的 100 平均进总体进度')
-  assert.equal(legacyComputeStats(statuses).progress, 92, '发布版别名必须给出 92，不得再复现旧公式')
-  pass(`D3 12 项里 11 项完成 → 92%（1.4.2 公式会算成 ${legacyFormula(statuses)}%）`)
+  assert.equal(legacyFormula(statuses), 100, 'the 1.4.2 formula really does average the leftover 100 from pending into the overall progress')
+  assert.equal(legacyComputeStats(statuses).progress, 92, 'the shipped alias must give 92 and must not reproduce the old formula')
+  pass(`D3 11 of 12 items done → 92% (the 1.4.2 formula would compute ${legacyFormula(statuses)}%)`)
   assert.deepEqual(aggregateInvariantViolations(snapshot), [])
 }
 
-/** D4：blocked 计划 resume 后，缓存 stats.blocked 仍残留 2。 */
+/** D4: after a blocked plan is resumed, cached stats.blocked still carries 2. */
 function scenarioResume(): void {
   const statuses: StatusEntry[] = [
     entry('T1', 'in_progress', 10, { childId: 'child-T1', startedAt: 1_700_000_500_000 }),
@@ -135,29 +139,29 @@ function scenarioResume(): void {
   ]
   const snapshot = derivePlanSnapshot(statuses)
   assert.deepEqual(snapshot.stats, { total: 3, done: 1, blocked: 0, inProgress: 1, pending: 1, progress: 37 })
-  assert.equal(snapshot.stats.blocked, 0, 'resume 之后不能残留 blocked 计数')
-  pass('D4 resume 后 blocked=0 / inProgress=1 / pending=1，与被重置的 statuses 完全一致')
+  assert.equal(snapshot.stats.blocked, 0, 'no blocked count may remain after resume')
+  pass('D4 after resume blocked=0 / inProgress=1 / pending=1, exactly matching the reset statuses')
   assert.deepEqual(aggregateInvariantViolations(snapshot), [])
 }
 
-/** 自洽性：任何 payload 重新喂回派生函数，必须原样返回同一份三元组（幂等）。 */
+/** Self-consistency: feeding any payload back into the derivation function must return the same triple unchanged (idempotence). */
 function scenarioIdempotence(): void {
   const snapshot = derivePlanSnapshot([
     entry('A', 'in_progress', 40),
-    entry('B', 'blocked', 30, { error: '上游受阻' }),
+    entry('B', 'blocked', 30, { error: 'Blocked upstream' }),
     entry('C', 'done', 100),
     entry('D', 'pending', 0),
   ])
   const again = derivePlanSnapshot(snapshot.statuses)
   assert.deepEqual(again, snapshot)
-  pass('S1 派生幂等：derivePlanSnapshot(payload.statuses) 与 payload.{stats,departments} 完全一致')
+  pass('S1 derivation is idempotent: derivePlanSnapshot(payload.statuses) exactly matches payload.{stats,departments}')
 
   const payload: PlanSnapshot = { statuses: snapshot.statuses, stats: snapshot.stats, departments: snapshot.departments }
   assert.deepEqual(derivePlanSnapshot(payload.statuses), payload)
-  pass('S1 报文自检公式成立：payload 只能由 derivePlanSnapshot 生成，不能手工拼装')
+  pass('S1 the message self-check holds: a payload can only be produced by derivePlanSnapshot, never assembled by hand')
 }
 
-/** 脏数据防线：未知状态、NaN、超界、字符串、null 条目都不能让计数失配。 */
+/** Dirty-data defence: unknown statuses, NaN, out-of-range values, strings and null entries must never desynchronise the counts. */
 function scenarioDirtyInput(): void {
   const dirty = [
     { ...entry('X', 'in_progress', 50), status: 'unknown' as unknown as SubtaskStatus },
@@ -166,21 +170,21 @@ function scenarioDirtyInput(): void {
     null,
   ]
   const snapshot = derivePlanSnapshot(dirty)
-  assert.equal(snapshot.stats.total, 3, '无身份（null）的损坏条目在规范化阶段被丢弃，不计入 total')
-  assert.equal(snapshot.stats.pending, 1, '未知状态 X 归入 pending，保证计数之和 = total')
+  assert.equal(snapshot.stats.total, 3, 'corrupt entries with no identity (null) are dropped during normalisation and not counted in total')
+  assert.equal(snapshot.stats.pending, 1, 'unknown status X is folded into pending, keeping the counts summing to total')
   assert.equal(snapshot.stats.inProgress, 1)
   assert.equal(snapshot.stats.blocked, 1)
   assert.equal(snapshot.stats.done, 0)
-  assert.equal(snapshot.stats.progress, 33, 'X 记 0、Y(NaN) 记 0、Z 夹到 100，合计 100/3 = 33')
+  assert.equal(snapshot.stats.progress, 33, 'X counts as 0, Y(NaN) counts as 0, Z is clamped to 100, total 100/3 = 33')
   assert.deepEqual(aggregateInvariantViolations(snapshot), [])
   const unknown = snapshot.statuses.find((item) => item.subtaskId === 'X')
   assert.ok(unknown)
   assert.equal(unknown.status, 'pending')
   assert.equal(unknown.progress, 0)
-  pass('S2 脏数据被结构化规范化：未知→pending、NaN→0、150→100、无身份条目丢弃，不变量恒成立')
+  pass('S2 dirty data is structurally normalised: unknown→pending, NaN→0, 150→100, identity-less entries dropped; invariants always hold')
 }
 
-/** 负向对照：检查器必须能抓到人为制造的矛盾，否则它是空转的。 */
+/** Negative control: the checker must catch deliberately fabricated contradictions; otherwise it is a no-op. */
 function scenarioCheckerHasTeeth(): void {
   const snapshot = derivePlanSnapshot([entry('A', 'done', 100), entry('B', 'pending', 0)])
   const corrupted: PlanSnapshot = {
@@ -189,12 +193,12 @@ function scenarioCheckerHasTeeth(): void {
     departments: snapshot.departments,
   }
   const violations = aggregateInvariantViolations(corrupted)
-  assert.ok(violations.length > 0, '被篡改的 stats 必须被检查器抓到')
-  assert.ok(violations.some((item) => item.startsWith('I2')), `应命中 I2，实际：${violations.join('；')}`)
-  pass(`S3 不变量检查器有牙齿（负向对照命中 ${violations.length} 条：${violations[0]}）`)
+  assert.ok(violations.length > 0, 'tampered stats must be caught by the checker')
+  assert.ok(violations.some((item) => item.startsWith('I2')), `should hit I2, got: ${violations.join('; ')}`)
+  pass(`S3 the invariant checker has teeth (negative control hit ${violations.length} item(s): ${violations[0]})`)
 }
 
-/** 随机状态序列：不变量与幂等必须恒成立（确定性 LCG，不用第三方依赖）。 */
+/** Random status sequences: invariants and idempotence must always hold (deterministic LCG, no third-party dependencies). */
 function scenarioRandomised(): void {
   let seed = 202_610_28
   const random = (): number => {
@@ -217,24 +221,24 @@ function scenarioRandomised(): void {
     }
     const snapshot = derivePlanSnapshot(input)
     const violations = aggregateInvariantViolations(snapshot)
-    assert.deepEqual(violations, [], `随机用例 ${round} 违反不变量：${violations.join('；')}`)
-    assert.deepEqual(derivePlanSnapshot(snapshot.statuses), snapshot, `随机用例 ${round} 不满足幂等`)
+    assert.deepEqual(violations, [], `random case ${round} violates an invariant: ${violations.join('; ')}`)
+    assert.deepEqual(derivePlanSnapshot(snapshot.statuses), snapshot, `random case ${round} is not idempotent`)
     assert.equal(snapshot.stats.total, input.length)
   }
-  pass('S4 500 组随机状态序列：不变量与幂等全部成立')
+  pass('S4 500 random status sequences: invariants and idempotence all hold')
 }
 
-/** 直接对 raw 聚合（不先规范化）也必须自洽，作为防线兜底。 */
+/** Direct aggregation of raw input (without normalising first) must also be self-consistent, as a safety net. */
 function scenarioRawDefence(): void {
   const raw = [entry('P', 'pending', 100)]
   const { stats } = deriveAggregates(raw)
-  assert.equal(stats.progress, 0, 'pending 的脏 progress 不得污染总体进度')
-  pass('S5 绕过规范化直接聚合时，pending 的 progress=100 仍被按 0 计（D3 双保险）')
+  assert.equal(stats.progress, 0, 'dirty progress on a pending entry must not pollute the overall progress')
+  pass('S5 when aggregating directly, bypassing normalisation, progress=100 on a pending entry still counts as 0 (D3 belt and braces)')
 
   const normalised = normaliseStatusEntry(entry('P', 'pending', 100))
   assert.equal(normalised.progress, 0)
   assert.equal(normalised.childId, null)
-  pass('S5 normaliseStatusEntry 幂等且不改时间戳（序列化可安全重复调用）')
+  pass('S5 normaliseStatusEntry is idempotent and does not change timestamps (safe to call repeatedly when serialising)')
 }
 
 scenarioConcurrentWave()

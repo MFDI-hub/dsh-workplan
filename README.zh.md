@@ -1,24 +1,24 @@
-# dsh-workplan 11.5.0（中文）
+# dsh-workplan 11.5.0
 
-`dsh-workplan` 是 DeepSeek Harness 的通用复杂任务自适应执行插件，核心采用「深度理解 → 需求清单 → 数据流自动拓扑 → 从零隔离沙盒 → 429原地热唤醒收尾 → 终端车道去重归并 → 全链路信息守恒终审 → 严格验真对账」架构。
+`dsh-workplan` is a general adaptive execution plugin for DeepSeek Harness that handles complex tasks. Its core architecture is "deep understanding → requirements checklist → automatic data-flow topology → fresh-start isolated sandbox → 429 in-place hot-resume finish → terminal-lane dedup merge → full-chain information-conservation final review → strict verification reconciliation".
 
-## 11.5.0 核心升级
+## Core upgrades in 11.5.0
 
-1. **全链路 429 原地热唤醒 & 严禁崩溃放行**：普通节点与归并补齐通道遇 429/波动优先复用同一子会话收尾转绿勾 `✓`；归并补齐子代理未正常结束一律判失败。
-2. **终端车道筛选 ＋ HTML 去重护栏 ＋ 损坏自检**：已被终端车道整合的中间切片不再重复叠装，0 Token 拦截双份 HTML 外壳/重复章节与损坏 JSON。
-3. **语义精化事实等价 ＋ 冲突进修补**：词元包容精化不误报死锁，真实冲突纳入归并修补统一后进入终审。
-4. **严格单调对账契约**：失败/阻断后唯有真实覆写并产出健康文件才允许对账结项，同步校准 `verify` 与 `report` 彻底消除状态矛盾。
-5. **车道改名同步验收路径**：防重名或自动分配路径时同步改写对应结构化检查路径，杜绝无谓双写返工。
-6. **完整继承 11.4.0 能力**：RAW 防抢跑连线、`.workplan-runs/` 隔离门禁、0-Token 成果指纹与分层全篇审稿。
+1. **Full-chain 429 in-place hot resume & no crash pass-through**: Ordinary nodes and the merge-repair channel prefer to reuse the same child session to finish in place and turn green ✓ on 429/network flapping; a merge-repair subagent that does not finish normally is always marked failed.
+2. **Terminal-lane filtering + HTML dedup guard + corruption self-check**: Intermediate slices already integrated by the terminal lane are not stacked again; 0-Token checks catch duplicate HTML shells, duplicate sections, and corrupt JSON.
+3. **Semantic refinement fact equivalence + conflicts routed into repair**: Token-containment refinement does not falsely report deadlock; real conflicts go through the unified merge repair before final review.
+4. **Strict monotonic reconciliation contract**: After a failure/block, reconciliation may close only when a real overwrite produces a healthy file; `verify` and `report` are calibrated together to eliminate state contradictions completely.
+5. **Lane renames keep acceptance paths in sync**: When preventing duplicate names or auto-assigning paths, the corresponding structured check paths are rewritten in sync, eliminating needless double-write rework.
+6. **Full inheritance of 11.4.0 capabilities**: RAW anti-race wiring, the `.workplan-runs/` isolation gate, 0-Token artifact fingerprints, and stratified whole-document review.
 
-1. **DSH 原生闭环对账 & 离线归档**：主对话已直接交付成品的回合自动对账结项；离线旧计划自动收进「已停滞 / 历史未完成」折叠区，支持「归档收走」与「一键清理」。
-2. **睁眼实证审稿器**：质检裁判开审前真读硬盘成品摘录（HTML/JSON/CSV/Markdown），杜绝因“看不见文件内容”而误判返修。
-3. **跨格式 0-Token 装订机**：支持把 `.csv`/`.tsv`/`.md` 车道产物零成本确定性转码合成合法 `.json`，返修后真清除旧缺口。
-4. **单调增量水位记账 + 双轨弹性预算**：杜绝热续跑 Token 重复计费；`cacheRead` 权重调优为 `0.02x`，0-Token 本地归并永不遭预算拦截。
-5. **起飞前同步安检 + 重拆不重复提问**：`budget` 守住安全下限，`resume` 同步预检不空转，`replan` 继承已答口径，`buildNodeBrief` 附防闲逛省 Token 纪律。
-6. **统一真实进度与界面精准增强**：前后端进度统一含汇总环节，预算不足支持「调高额度并继续」一键操作。
+1. **DSH-native closed-loop reconciliation & offline archive**: Turns where the main conversation has already delivered the final product are automatically reconciled and closed; old offline plans are automatically folded into the "Stalled / Historical incomplete" section, with "Archive sweep" and "One-click cleanup" support.
+2. **File-grounded evidence judge**: Before judging, the QC judge actually reads excerpts of on-disk deliverables (HTML/JSON/CSV/Markdown), preventing false "send back for repair" verdicts caused by "not seeing the file contents".
+3. **Cross-format 0-Token binder**: Deterministically transcodes `.csv`/`.tsv`/`.md` lane artifacts into valid `.json` at zero cost, and truly clears old gaps after repair.
+4. **Monotonic incremental watermark accounting + dual-track elastic budget**: Eliminates duplicate Token billing on hot resumes; the `cacheRead` weight is tuned to `0.02x`, so 0-Token local merges are never blocked by the budget.
+5. **Pre-flight synchronous safety check + no repeated questions on replan**: `budget` keeps its safety floor, `resume` performs synchronous pre-checks without idling, `replan` inherits already-answered positions, and `buildNodeBrief` carries anti-wandering Token-saving discipline.
+6. **Unified real progress and precise UI enhancements**: Frontend and backend progress both include the merge stage, and an insufficient budget supports a one-click "raise the budget and continue".
 
-## 快速开始
+## Quick start
 
 ```bash
 npm install

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "任务进度",
-    "description": "自动把复杂任务拆成小步骤并行干，按难易省钱省Token；遇限流原地续跑不重来，自动验真防遗漏重复，小白也能稳拿高质量成品。"
+    "title": "Task progress",
+    "description": "Automatically splits complex tasks into small parallel steps, saving tokens based on difficulty; resumes in place after rate limits without restarting, and auto-verifies to prevent omissions and duplicates—so even beginners reliably get high-quality results."
   }
 }

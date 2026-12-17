@@ -1,5 +1,5 @@
-// 分层守卫：只允许"上层调用下层"，并禁止文件级循环依赖。
-// 用静态扫描实现，不依赖运行时；违反即构建失败（npm run check 的一部分）。
+// Layer guard: only "higher layers call lower layers" is allowed, and file-level circular dependencies are forbidden.
+// Implemented with a static scan; no runtime dependency. Any violation fails the build (part of npm run check).
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,7 +56,7 @@ function resolveSpecifier(fromFile, spec) {
     try {
       if (statSync(candidate).isFile()) return candidate
     } catch {
-      // 继续尝试下一个候选
+      // Try the next candidate
     }
   }
   return null
@@ -74,27 +74,27 @@ for (const file of files) {
   for (const spec of importsOf(text)) {
     const target = resolveSpecifier(file, spec)
     if (!target) {
-      violations.push(`${rel}: 无法解析的导入 "${spec}"`)
+      violations.push(`${rel}: cannot resolve import "${spec}"`)
       continue
     }
     targets.push(target)
     const targetRel = relative(root, target).split('\\').join('/')
     const targetLayer = layerOf(targetRel)
     if (layer !== null && targetLayer !== null && targetLayer > layer) {
-      violations.push(`${rel}(L${layer}) 反向依赖 ${targetRel}(L${targetLayer})`)
+      violations.push(`${rel}(L${layer}) reverse-depends on ${targetRel}(L${targetLayer})`)
     }
   }
   graph.set(file, targets)
 }
 
-// 环检测（DFS 三色标记）
+// Cycle detection (DFS three-color marking)
 const color = new Map()
 const stack = []
 function visit(node) {
   const state = color.get(node)
   if (state === 1) {
     const cycle = [...stack.slice(stack.indexOf(node)), node].map((item) => relative(root, item))
-    violations.push(`循环依赖：${cycle.join(' → ')}`)
+    violations.push(`circular dependency: ${cycle.join(' → ')}`)
     return
   }
   if (state === 2) return
@@ -107,8 +107,8 @@ function visit(node) {
 for (const file of files) visit(file)
 
 if (violations.length > 0) {
-  console.error('[layers] 分层检查未通过：')
+  console.error('[layers] Layer check failed:')
   for (const item of violations) console.error(`  - ${item}`)
   process.exit(1)
 }
-console.log(`[layers] 通过：${files.length} 个文件，无反向依赖、无循环依赖`)
+console.log(`[layers] Passed: ${files.length} files, no reverse dependencies, no circular dependencies`)

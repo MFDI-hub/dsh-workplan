@@ -1,11 +1,11 @@
-// 11.3.0 七大创新专项回归验收测试：
-//   1) 睁眼实证审稿器（真读 HTML/JSON/CSV 硬盘成品摘录喂给裁判）
-//   2) 通用跨格式 0-Token 装订机（CSV/TSV/Markdown 自动无损转码合并为合法 JSON）
-//   3) 归并返修缺口真清除（修复 assembled.gaps 死锁与 JSON 语法校验）
-//   4) 单调增量水位记账（continueChild 热续跑绝不重复计费）
-//   5) 0-Token 本地归并永久免预算/请求拦截（99% 处绝不被误杀暂停）
-//   6) 起飞前同步安检 + 记忆传承重拆（budget 下限校验 / resume 同步预检 / replan 不重复提问）
-//   7) DSH 0.3.0-rc.1 生命周期自动对账（present + turn-stopping 自动结项 / disposed 释放 / 离线清理 & 统一进度）
+// 11.3.0 Seven-innovation regression acceptance test:
+//   1) Evidence-reading reviewer (feeds excerpts of real on-disk HTML/JSON/CSV deliverables to the judge)
+//   2) Generic cross-format 0-token binder (CSV/TSV/Markdown auto lossless transcode and merge into valid JSON)
+//   3) Merge-repair gaps truly cleared (fixes the assembled.gaps deadlock and JSON syntax validation)
+//   4) Monotonic incremental watermark accounting (continueChild hot continuation never double-bills)
+//   5) 0-token local merge permanently exempt from budget/request caps (never falsely paused at 99%)
+//   6) Pre-flight synchronous safety check + memory inheritance on replan (budget lower-bound validation / resume synchronous precheck / replan never asks twice)
+//   7) DSH 0.3.0-rc.1 lifecycle auto-reconciliation (present + turn-stopping auto-close / disposed release / offline cleanup & unified progress)
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,11 +29,11 @@ function makeNode(overrides = {}) {
     id: 'M1',
     kind: 'merge',
     parentId: 'P1',
-    title: '归并主报告',
-    goal: '合成最终报告',
+    title: 'Merge main report',
+    goal: 'Synthesize the final report',
     inputs: ['L1.1', 'L1.2'],
     deliverable: 'out/report.html',
-    acceptance: [{ id: 'A1', text: '包含完整分析正文' }],
+    acceptance: [{ id: 'A1', text: 'Includes the full analysis body' }],
     quality: [],
     dependsOn: ['L1.1', 'L1.2'],
     readOnly: false,
@@ -60,8 +60,8 @@ function makeNode(overrides = {}) {
 function makeReport(deliverable, bytes) {
   return {
     status: 'done',
-    summary: '归并完成：已合成两路成果',
-    checks: [{ id: 'M1', criterion: '所有车道完成', result: 'pass', evidence: 'ok' }],
+    summary: 'Merge complete: both branches synthesized',
+    checks: [{ id: 'M1', criterion: 'All lanes complete', result: 'pass', evidence: 'ok' }],
     artifacts: [{ path: deliverable, bytes, sha256: null }],
     commands: [],
     openQuestions: [],
@@ -70,14 +70,14 @@ function makeReport(deliverable, bytes) {
   };
 }
 
-test('11.3.0 创新 1：版本号升级至 11.5.0 且“睁眼裁判”直接读出硬盘 HTML/JSON/CSV 实证内容', async () => {
+test('11.3.0 Innovation 1: version is bumped to 11.5.0 and the "evidence-reading judge" directly reads HTML/JSON/CSV evidence from disk', async () => {
   assert.equal(PLUGIN_VERSION, '11.5.0');
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-judge-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
     const htmlBody = [
-      '<!DOCTYPE html><html><head><title>002555 手机专属走势报告</title></head><body>',
-      '<h1>核心结论与操作区间</h1><section><h2>三情景推演</h2><p>乐观 17.50 元，中性 16.20 元。</p></section>',
+      '<!DOCTYPE html><html><head><title>002555 Mobile-Only Trend Report</title></head><body>',
+      '<h1>Core Conclusions and Action Ranges</h1><section><h2>Three-Scenario Projection</h2><p>Optimistic 17.50 yuan, neutral 16.20 yuan.</p></section>',
       '<script>console.log("chart")</script></body></html>',
     ].join('');
     writeFileSync(join(cwd, 'out/report.html'), htmlBody, 'utf8');
@@ -90,25 +90,25 @@ test('11.3.0 创新 1：版本号升级至 11.5.0 且“睁眼裁判”直接读
     const verdict = await judgeNode({ ctx, agent, cwd }, node, report);
     assert.equal(verdict.passed, true);
 
-    const judgePrompts = ctx.prompts.filter((p) => p.includes('你是独立评审'));
+    const judgePrompts = ctx.prompts.filter((p) => p.includes('independent reviewer'));
     assert.equal(judgePrompts.length, 1);
     const prompt = judgePrompts[0];
-    assert.ok(prompt.includes('真实文件内容摘录'), '评审提示必须包含真实文件内容摘录区');
-    assert.ok(prompt.includes('002555 手机专属走势报告'), '必须抽出 HTML 真实标题');
-    assert.ok(prompt.includes('核心结论与操作区间'), '必须抽出 HTML 大纲标题');
-    assert.ok(prompt.includes('乐观 17.50 元'), '必须包含真实正文文本');
-    assert.ok(prompt.includes('严禁以“主产物未提供/报告内容未给出/无法核验”为由否决'));
+    assert.ok(prompt.includes('Actual file content excerpts'), 'The judge prompt must include the actual file content excerpt section');
+    assert.ok(prompt.includes('002555 Mobile-Only Trend Report'), 'Must extract the real HTML title');
+    assert.ok(prompt.includes('Core Conclusions and Action Ranges'), 'Must extract HTML outline headings');
+    assert.ok(prompt.includes('Optimistic 17.50 yuan'), 'Must include real body text');
+    assert.ok(prompt.includes('you must not reject on the grounds of'));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('11.3.0 创新 2：通用跨格式 0-Token 装订机将 CSV（含带引号逗号）+ Markdown 无损合并为合法 JSON', () => {
+test('11.3.0 Innovation 2: generic cross-format 0-token binder losslessly merges CSV (with quoted commas) + Markdown into valid JSON', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-crossfmt-'));
   try {
     mkdirSync(join(cwd, 'data'), { recursive: true });
     writeFileSync(join(cwd, 'data/quotes.csv'), 'date,city,close\n2026-12-11,"Shenzhen, CN",16.05\n2026-12-12,Shanghai,16.40\n', 'utf8');
-    writeFileSync(join(cwd, 'data/notes.md'), '# 分析总结\n\n整体稳健。\n', 'utf8');
+    writeFileSync(join(cwd, 'data/notes.md'), '# Analysis Summary\n\nOverall stable.\n', 'utf8');
 
     const lanes = [
       makeNode({ id: 'L1.1', kind: 'lane', deliverable: 'data/quotes.csv' }),
@@ -128,7 +128,7 @@ test('11.3.0 创新 2：通用跨格式 0-Token 装订机将 CSV（含带引号�
     assert.equal(decision.mode, 'json');
 
     const assembled = writeAssembled(analysis, mergeNode, cwd, decision.mode, decision.reason);
-    assert.equal(assembled.ok, true, `跨格式 JSON 装订不应失败：${assembled.gaps.join('；')}`);
+    assert.equal(assembled.ok, true, `Cross-format JSON binding must not fail: ${assembled.gaps.join('; ')}`);
     assert.ok(assembled.artifact);
 
     const written = JSON.parse(readFileSync(join(cwd, 'out/assembled.json'), 'utf8'));
@@ -139,27 +139,27 @@ test('11.3.0 创新 2：通用跨格式 0-Token 装订机将 CSV（含带引号�
     assert.equal(written.lanes['L1.1'].rows[0].city, 'Shenzhen, CN');
     assert.equal(written.lanes['L1.1'].rows[0].close, 16.05);
     assert.equal(written.lanes['L1.2'].format, 'markdown');
-    assert.deepEqual(written.lanes['L1.2'].headings, ['分析总结']);
+    assert.deepEqual(written.lanes['L1.2'].headings, ['Analysis Summary']);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('11.3.0 创新 3：归并返修成功后彻底清除 assembled.gaps，绝不死循环卡在 blocked', async () => {
+test('11.3.0 Innovation 3: after a successful merge repair, assembled.gaps is fully cleared and never loops in blocked', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-mergerepair-'));
   try {
     const plan = createPlan10({
-      task: '并行采样后合成 JSON',
+      task: 'Sample in parallel, then synthesize JSON',
       sessionId: 's-gapfix',
       cwd,
-      requirements: [{ id: 'R1', text: '最终 JSON 存在且合法' }],
+      requirements: [{ id: 'R1', text: 'Final JSON exists and is valid' }],
       packages: [
         {
-          title: '合并包',
-          goal: '合成合法 JSON',
+          title: 'Merge package',
+          goal: 'Synthesize valid JSON',
           inputs: [],
           deliverable: 'out/final.json',
-          acceptance: [{ id: 'A1', text: '文件存在', check: { kind: 'file', path: 'out/final.json', minBytes: 2 } }],
+          acceptance: [{ id: 'A1', text: 'File exists', check: { kind: 'file', path: 'out/final.json', minBytes: 2 } }],
           quality: [],
           readOnly: false,
           workload: 'small',
@@ -174,12 +174,12 @@ test('11.3.0 创新 3：归并返修成功后彻底清除 assembled.gaps，绝�
           dependsOnLanes: [],
           lanes: [
             {
-              title: '路1', goal: '1', inputs: [], deliverable: 'out/l1.txt', acceptance: [], quality: [],
+              title: 'Lane 1', goal: '1', inputs: [], deliverable: 'out/l1.txt', acceptance: [], quality: [],
               readOnly: false, workload: 'small', taskKind: 'data', difficulty: 1, effort: 'low', effortReason: '',
               covers: ['R1'], steps: [], dependsOnLanes: [],
             },
             {
-              title: '路2', goal: '2', inputs: [], deliverable: 'out/l2.txt', acceptance: [], quality: [],
+              title: 'Lane 2', goal: '2', inputs: [], deliverable: 'out/l2.txt', acceptance: [], quality: [],
               readOnly: false, workload: 'small', taskKind: 'data', difficulty: 1, effort: 'low', effortReason: '',
               covers: [], steps: [], dependsOnLanes: [],
             },
@@ -205,19 +205,19 @@ test('11.3.0 创新 3：归并返修成功后彻底清除 assembled.gaps，绝�
         verify: () => ({ passed: true, checks: [], gaps: [], evidenceOk: true }),
       },
       merge: async () => ({
-        // 模拟老版 writeAssembled 报出的 assembled.gaps
+        // Simulate the assembled.gaps reported by the old writeAssembled
         ok: false,
-        report: { status: 'blocked', summary: '初始装订失败', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
-        coverage: [{ acceptanceId: 'R1', text: '最终 JSON 存在且合法', coveredBy: ['L1.1'], ok: true }],
+        report: { status: 'blocked', summary: 'Initial binding failed', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+        coverage: [{ acceptanceId: 'R1', text: 'Final JSON exists and is valid', coveredBy: ['L1.1'], ok: true }],
         conflicts: [],
-        gaps: ['要求合并成合法 JSON，但车道产物无法解析：L1.1、L1.2'],
+        gaps: ['The requirement is to merge into valid JSON, but the lane artifacts cannot be parsed: L1.1, L1.2'],
       }),
       ledger: new Ledger10(plan),
       capacity: 2,
       maxAttempts: 2,
     });
 
-    assert.equal(summary.state, 'done', '归并返修落盘合法 JSON 后必须清掉旧 assembled.gaps 并置为 done');
+    assert.equal(summary.state, 'done', 'After the merge repair writes valid JSON, the old assembled.gaps must be cleared and the state set to done');
     const mergeNode = plan.nodes.find((n) => n.kind === 'merge');
     const pkgNode = plan.nodes.find((n) => n.kind === 'package');
     assert.equal(mergeNode.state, 'done');
@@ -228,7 +228,7 @@ test('11.3.0 创新 3：归并返修成功后彻底清除 assembled.gaps，绝�
   }
 });
 
-test('11.3.0 创新 4：单调增量水位记账 — continueChild 热续跑只扣增量，绝不重复算两遍', async () => {
+test('11.3.0 Innovation 4: monotonic incremental watermark accounting — continueChild hot continuation charges only the delta and never counts twice', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-watermark-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
@@ -252,7 +252,7 @@ test('11.3.0 创新 4：单调增量水位记账 — continueChild 热续跑只�
             }),
             sendMessage: async () => {
               step += 1;
-              // 第 2 轮事件流累加：累计变为 1500/350/9000（本轮真实新增 500/150/4000）
+              // Round 2 event stream adds up: totals become 1500/350/9000 (this round actually adds 500/150/4000)
               events.push({ type: 'assistant/message', seq: 2, data: { turn: 2, step, usage: { inputTokens: 500, outputTokens: 150, cacheReadTokens: 4000 } } });
               setImmediate(() => {
                 endCb?.({
@@ -294,7 +294,7 @@ test('11.3.0 创新 4：单调增量水位记账 — continueChild 热续跑只�
     assert.equal(res1.usage.requests, 1);
 
     const res2 = await executor.continueChild('child-wm', node, 'fix', 'medium');
-    // 关键验证：必须只扣新增差值 500 / 150 / 4000 / 1 req，而不是累计总值 1500 / 350 / 9000 / 2 reqs！
+    // Key check: only the incremental deltas 500 / 150 / 4000 / 1 req may be charged, not the cumulative totals 1500 / 350 / 9000 / 2 reqs!
     assert.equal(res2.usage.inputTokens, 500);
     assert.equal(res2.usage.outputTokens, 150);
     assert.equal(res2.usage.cacheReadTokens, 4000);
@@ -304,19 +304,19 @@ test('11.3.0 创新 4：单调增量水位记账 — continueChild 热续跑只�
   }
 });
 
-test('11.3.0 创新 5：0-Token 本地归并永久免预算与请求上限拦截，99% 处绝不假暂停', async () => {
+test('11.3.0 Innovation 5: 0-token local merge is permanently exempt from budget and request-cap blocking and never falsely pauses at 99%', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-zeromerge-'));
   try {
     const plan = createPlan10({
-      task: '两路合并',
+      task: 'Merge two lanes',
       sessionId: 's-zerom',
       cwd,
-      requirements: [{ id: 'R1', text: '合并完成' }],
+      requirements: [{ id: 'R1', text: 'Merge complete' }],
       budget: { maxTokens: 5_000, reserveTokens: 500, maxRequests: 2 },
       packages: [
         {
-          title: '合包', goal: '合并', inputs: [], deliverable: 'out/all.md',
-          acceptance: [{ id: 'A1', text: '存在', check: { kind: 'file', path: 'out/all.md', minBytes: 5 } }],
+          title: 'Merge package', goal: 'Merge', inputs: [], deliverable: 'out/all.md',
+          acceptance: [{ id: 'A1', text: 'Exists', check: { kind: 'file', path: 'out/all.md', minBytes: 5 } }],
           quality: [], readOnly: false, workload: 'small', taskKind: 'doc', difficulty: 1, effort: 'low', effortReason: '',
           covers: ['R1'], steps: [], dependsOn: [], mergeCovers: [], dependsOnLanes: [],
           lanes: [
@@ -329,7 +329,7 @@ test('11.3.0 创新 5：0-Token 本地归并永久免预算与请求上限拦截
     });
 
     const mergeNode = plan.nodes.find((n) => n.kind === 'merge');
-    assert.equal(estimateNodeTokens(mergeNode), 0, '确定性归并预估必须为 0 tokens');
+    assert.equal(estimateNodeTokens(mergeNode), 0, 'A deterministic merge must be estimated at 0 tokens');
     assert.equal(CACHE_READ_WEIGHT, 0.02);
 
     const summary = await runPlan10(plan, {
@@ -338,7 +338,7 @@ test('11.3.0 创新 5：0-Token 本地归并永久免预算与请求上限拦截
           const abs = join(cwd, node.deliverable);
           mkdirSync(dirname(abs), { recursive: true });
           writeFileSync(abs, `content-${node.id}`, 'utf8');
-          // 刻意让两路跑完后消耗 4,450 tokens（剩余仅 50 < 800）且用满 maxRequests=2！
+          // Deliberately consume 4,450 tokens after both lanes finish (only 50 remain < 800) and exhaust maxRequests=2!
           return {
             report: makeReport(node.deliverable, statSync(abs).size),
             usage: { requests: 1, inputTokens: 2_000, outputTokens: 225, cacheReadTokens: 0 },
@@ -356,7 +356,7 @@ test('11.3.0 创新 5：0-Token 本地归并永久免预算与请求上限拦截
       capacity: 2,
     });
 
-    assert.equal(summary.state, 'done', '哪怕剩余预算<叶子预估且 requests 达上限，0-Token 本地归并仍必须顺利完成');
+    assert.equal(summary.state, 'done', 'Even when the remaining budget is below the leaf estimate and requests hit the cap, the 0-token local merge must still complete successfully');
     assert.equal(summary.done, 3);
     assert.equal(summary.total, 3);
   } finally {
@@ -364,24 +364,24 @@ test('11.3.0 创新 5：0-Token 本地归并永久免预算与请求上限拦截
   }
 });
 
-test('11.3.0 创新 6：起飞前同步安检 + 重拆记忆传承（budget 校验 / resume 同步预检 / replan 不二次提问）', async () => {
+test('11.3.0 Innovation 6: pre-flight synchronous safety check + memory inheritance on replan (budget validation / resume synchronous precheck / replan never asks twice)', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-preflight-'));
   try {
     let askCount = 0;
     const planJson = planPayload({
-      questions: [{ id: 'q1', question: '输出风格？', options: ['通俗版'], default: '通俗版' }],
+      questions: [{ id: 'q1', question: 'Output style?', options: ['Plain-language edition'], default: 'Plain-language edition' }],
     });
     const ctx = fakeCtx(cwd, {
       understandJson: JSON.stringify({
-        intent: '完成任务',
-        understanding: '清晰理解',
-        assumptions: ['中文'],
-        questions: [{ id: 'q1', question: '输出风格？', options: ['通俗版'], default: '通俗版' }],
+        intent: 'Complete the task',
+        understanding: 'Clear understanding',
+        assumptions: ['Chinese'],
+        questions: [{ id: 'q1', question: 'Output style?', options: ['Plain-language edition'], default: 'Plain-language edition' }],
       }),
       planJson,
       ask: async () => {
         askCount += 1;
-        return { answers: [{ id: 'q1', selected: ['通俗版'] }] };
+        return { answers: [{ id: 'q1', selected: ['Plain-language edition'] }] };
       },
     });
     const liveAgents = new Map([['session-root', makeAgent(cwd)]]);
@@ -391,11 +391,11 @@ test('11.3.0 创新 6：起飞前同步安检 + 重拆记忆传承（budget 校�
     const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'));
     const agent = liveAgents.get('session-root');
 
-    const d = await service.planTask({ sessionId: 'session-root', agent, task: '测试重拆与预检', mode: 'force' });
+    const d = await service.planTask({ sessionId: 'session-root', agent, task: 'Test replanning and prechecks', mode: 'force' });
     await service.askClarifications({ sessionId: 'session-root', planId: d.plan.planId, agent, autoRun: false });
     assert.equal(askCount, 1);
 
-    // 模拟重度消耗并因预算不足暂停
+    // Simulate heavy consumption and pausing due to insufficient budget
     const loaded = service.store.load(d.plan.planId);
     loaded.usage.inputTokens = 550_000;
     loaded.budget.maxTokens = 560_000;
@@ -403,7 +403,7 @@ test('11.3.0 创新 6：起飞前同步安检 + 重拆记忆传承（budget 校�
     loaded.state = 'paused';
     service.store.save(loaded);
 
-    // 1) budget 改小被拦截
+    // 1) lowering the budget is blocked
     const badBudget = await service.control({
       sessionId: 'session-root', planId: loaded.planId, agent, action: 'budget', value: 400_000,
     });
@@ -411,39 +411,39 @@ test('11.3.0 创新 6：起飞前同步安检 + 重拆记忆传承（budget 校�
     assert.ok(badBudget.recommendedBudget >= 750_000);
     assert.equal(service.store.load(loaded.planId).budget.maxTokens, 560_000);
 
-    // 2) 预算不够时 resume 同步拒绝，不撒谎后台已恢复
+    // 2) resume is synchronously rejected when the budget is insufficient; never claim it resumed in the background
     const badResume = await service.control({ sessionId: 'session-root', planId: loaded.planId, agent, action: 'resume' });
     assert.equal(badResume.ok, false);
-    assert.match(badResume.note, /预算仍不足/);
+    assert.match(badResume.note, /insufficient/i);
     assert.ok(badResume.recommendedBudget >= 750_000);
 
-    // 3) replan 必须继承已回答的 q1，绝不再触发第 2 次弹窗提问
+    // 3) replan must inherit the answered q1 and never trigger a second question prompt
     const replanned = await service.control({ sessionId: 'session-root', planId: loaded.planId, agent, action: 'replan' });
     assert.equal(replanned.ok, true);
     assert.ok(replanned.newPlanId);
     const freshPlan = service.store.load(replanned.newPlanId);
-    assert.equal(freshPlan.state, 'ready', 'replan 继承口径后应直接 ready，不得再回到 awaiting-confirm');
+    assert.equal(freshPlan.state, 'ready', 'After inheriting the answers, replan must be ready directly and never return to awaiting-confirm');
     assert.equal(freshPlan.pendingQuestions.length, 0);
-    assert.equal(askCount, 1, '绝不二次弹窗提问');
-    assert.ok((freshPlan.answers ?? []).some((a) => a.answer === '通俗版'));
+    assert.equal(askCount, 1, 'Never ask a second question');
+    assert.ok((freshPlan.answers ?? []).some((a) => a.answer === 'Plain-language edition'));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线归档 + 前后端统一进度', async () => {
+test('11.3.0 Innovation 7: DSH lifecycle auto-reconciliation + ghost-state self-healing + offline archive + unified frontend/backend progress', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-lifecycle-'));
   try {
     const liveAgents = new Map();
     const handlers = {};
     const baseCtx = fakeCtx(cwd, {
       planJson: JSON.stringify({
-        intent: '两路合并HTML',
-        requirements: [{ id: 'R1', text: '输出 out/final.html' }],
+        intent: 'Merge two lanes into HTML',
+        requirements: [{ id: 'R1', text: 'Produce out/final.html' }],
         packages: [
           {
-            title: '总报告',
-            goal: '合成 out/final.html',
+            title: 'Main report',
+            goal: 'Synthesize out/final.html',
             deliverable: 'out/final.html',
             readOnly: false,
             taskKind: 'doc',
@@ -453,10 +453,10 @@ test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线�
             effortReason: '',
             covers: ['R1'],
             mergeCovers: ['R1'],
-            acceptance: [{ text: '文件存在', check: { kind: 'file', path: 'out/final.html', minBytes: 5 } }],
+            acceptance: [{ text: 'File exists', check: { kind: 'file', path: 'out/final.html', minBytes: 5 } }],
             lanes: [
-              { title: 'A', goal: 'A', deliverable: 'out/a.md', covers: [], acceptance: ['A完成'], effort: 'low' },
-              { title: 'B', goal: 'B', deliverable: 'out/b.md', covers: [], acceptance: ['B完成'], effort: 'low' },
+              { title: 'A', goal: 'A', deliverable: 'out/a.md', covers: [], acceptance: ['A complete'], effort: 'low' },
+              { title: 'B', goal: 'B', deliverable: 'out/b.md', covers: [], acceptance: ['B complete'], effort: 'low' },
             ],
           },
         ],
@@ -474,48 +474,48 @@ test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线�
     const rootAgent = makeAgent(cwd);
     liveAgents.set('session-root', rootAgent);
 
-    const d = await service.planTask({ sessionId: 'session-root', agent: rootAgent, task: '测试对账', mode: 'force' });
+    const d = await service.planTask({ sessionId: 'session-root', agent: rootAgent, task: 'Test reconciliation', mode: 'force' });
     const p = service.store.load(d.plan.planId);
 
-    // 1) 验证统一进度：2 车道 + 1 归并 = 3 个环节
+    // 1) Verify unified progress: 2 lanes + 1 merge = 3 stages
     assert.deepEqual({ done: planProgress(p).done, total: planProgress(p).total }, { done: 0, total: 3 });
 
-    // 模拟 2 车道已完成但计划停在 paused，随后主对话通过 present 交付最终 out/final.html
+    // Simulate 2 lanes completed while the plan stays paused, then the main conversation delivers the final out/final.html through present
     for (const n of p.nodes.filter((x) => x.kind === 'lane')) n.state = 'done';
     p.state = 'paused';
     service.store.save(p);
 
     mkdirSync(join(cwd, 'out'), { recursive: true });
-    writeFileSync(join(cwd, 'out/final.html'), '<html><body>主对话补齐的正式报告</body></html>', 'utf8');
+    writeFileSync(join(cwd, 'out/final.html'), '<html><body>Official report completed by the main conversation</body></html>', 'utf8');
     handlers['tools/result']?.({ name: 'present', args: { path: 'out/final.html' }, agent: rootAgent }, { ok: true });
     handlers['agent/turn-stopping']?.({ agent: rootAgent, turn: 1 });
 
     const reconciled = service.store.load(p.planId);
-    assert.equal(reconciled.state, 'done', 'turn-stopping 必须与硬盘成品自动对账结项为 done');
+    assert.equal(reconciled.state, 'done', 'turn-stopping must reconcile with the on-disk deliverable and automatically close as done');
     assert.equal(reconciled.reconciledByHost, true);
 
-    // 2) 幽灵 running 自愈 + 离线列表 + archive & cleanup_stale
+    // 2) Ghost running self-healing + offline list + archive & cleanup_stale
     const stalePlan = createPlan10({
-      task: '旧会话停滞任务',
+      task: 'Stalled task from an old session',
       sessionId: 'session-dead',
       cwd,
       requirements: [{ id: 'R1', text: 'done' }],
       packages: [{
-        title: '旧包', goal: 'g', inputs: [], deliverable: 'out/old.md', acceptance: [], quality: [],
+        title: 'Old package', goal: 'g', inputs: [], deliverable: 'out/old.md', acceptance: [], quality: [],
         readOnly: false, workload: 'small', taskKind: 'doc', difficulty: 1, effort: 'low', effortReason: '',
         covers: ['R1'], steps: [], dependsOn: [], mergeCovers: [], dependsOnLanes: [], lanes: [],
       }],
       triage: { kind: 'complex', confidence: 0.9, reason: 't', source: 'rule' },
     });
-    stalePlan.state = 'running'; // 假装上次崩溃遗留在硬盘的幽灵 running
+    stalePlan.state = 'running'; // Pretend a ghost running state was left on disk by the previous crash
     service.store.save(stalePlan);
 
     const rows = service.listWithLiveness();
     const row = rows.find((r) => r.planId === stalePlan.planId);
-    assert.equal(row.state, 'paused', '无活跃执行器的幽灵 running 必须自动自愈为 paused');
+    assert.equal(row.state, 'paused', 'A ghost running state with no active executor must self-heal to paused');
     assert.equal(row.sessionOnline, false);
 
-    // 通过 HTTP 路由测试 archive / cleanup_stale 在会话离线时仍可直接清理
+    // Test through the HTTP route that archive / cleanup_stale can still clean up when the session is offline
     const controlRoute = baseCtx.routes.find((r) => r.path === '/dsh-workplan/v11/control');
     let resBody = '';
     await controlRoute.handler(
@@ -527,7 +527,7 @@ test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线�
     assert.equal(cleaned.archivedCount, 1);
     assert.equal(service.store.load(stalePlan.planId).state, 'cancelled');
 
-    // 3) 验证编译出的 client.js countsOf 与 primaryActionOf（离线时给“归档收走”）
+    // 3) Verify the compiled client.js countsOf and primaryActionOf (offers archive when offline)
     const clientCode = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
     let loaded = null;
     const sandbox = {
@@ -544,18 +544,18 @@ test('11.3.0 创新 7：DSH 生命周期自动对账 + 幽灵态自愈 + 离线�
       { id: 'L1.2', kind: 'lane', parentId: 'P1', state: 'done', laneIds: [] },
       { id: 'M1', kind: 'merge', parentId: 'P1', state: 'ready', laneIds: [] },
     ]);
-    assert.equal(counts.total, 3, '前端 countsOf 必须包含归并环节（2+1=3），避免显示 2/2 暂停');
+    assert.equal(counts.total, 3, 'The frontend countsOf must include the merge stage (2+1=3) to avoid showing 2/2 paused');
     assert.equal(counts.done, 2);
 
     const offlineAction = uiMod.internals.primaryActionOf({ state: 'paused', sessionOnline: false });
     assert.equal(offlineAction.action, 'archive');
-    assert.equal(offlineAction.label, '归档收走');
+    assert.match(offlineAction.label, /archive/i);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止损，绝不盲目热续跑', async () => {
+test('11.3.0 Hardening 8: 402 insufficient balance/auth/INACTIVE_EFFECT are immediately classified fatal to stop losses; never blindly hot-continue', async () => {
   assert.equal(classifyFailure('402 QUOTA: Insufficient Balance (request_id: 2e6ec354)'), 'fatal');
   assert.equal(classifyFailure('401 Unauthorized: invalid_api_key'), 'fatal');
   assert.equal(classifyFailure('CordisError: cannot create effect on inactive context (INACTIVE_EFFECT)'), 'fatal');
@@ -564,17 +564,17 @@ test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-fatal-'));
   try {
     const plan = createPlan10({
-      task: '测试欠费即时止损',
+      task: 'Test immediate stop-loss on insufficient balance',
       sessionId: 's-fatal',
       cwd,
-      requirements: [{ id: 'R1', text: '完成任务' }],
+      requirements: [{ id: 'R1', text: 'Complete the task' }],
       packages: [
         {
-          title: '主包',
-          goal: '完成主任务',
+          title: 'Main package',
+          goal: 'Complete the main task',
           inputs: [],
           deliverable: 'out/result.md',
-          acceptance: [{ id: 'A1', text: '生成结果' }],
+          acceptance: [{ id: 'A1', text: 'Generate the result' }],
           quality: [],
           readOnly: false,
           workload: 'small',
@@ -602,7 +602,7 @@ test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止
           return {
             report: { status: 'blocked', summary: '402 Insufficient Balance', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
             usage: { requests: 1, inputTokens: 20, outputTokens: 0 },
-            error: '子代理没有正常完成（error）：402 QUOTA: Insufficient Balance',
+            error: 'Subagent did not complete normally (error): 402 QUOTA: Insufficient Balance',
             failureKind: 'fatal',
             childId: 'child-402',
             canContinue: true,
@@ -616,7 +616,7 @@ test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止
           };
         },
       },
-      verify: { verify: () => ({ passed: false, checks: [], gaps: ['缺失产物'], evidenceOk: false }) },
+      verify: { verify: () => ({ passed: false, checks: [], gaps: ['Missing artifact'], evidenceOk: false }) },
       merge: async () => ({ ok: true, report: makeReport('out/result.md', 10), coverage: [], conflicts: [], gaps: [] }),
       ledger: new Ledger10(plan),
       capacity: 1,
@@ -624,8 +624,8 @@ test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止
       rateLimitRetries: 3,
     });
 
-    assert.equal(runCalls, 1, 'fatal 错误只尝试 1 次即止损');
-    assert.equal(continueCalls, 0, 'fatal 错误绝不进入 continueChild 热续跑');
+    assert.equal(runCalls, 1, 'A fatal error is attempted only once before stopping losses');
+    assert.equal(continueCalls, 0, 'A fatal error never enters continueChild hot continuation');
     assert.equal(summary.state, 'blocked');
     const pkg = plan.nodes.find((n) => n.kind === 'package');
     assert.equal(pkg.state, 'blocked');
@@ -635,7 +635,7 @@ test('11.3.0 加固 8：402 欠费/鉴权/INACTIVE_EFFECT 立即判为 fatal 止
   }
 });
 
-test('11.3.0 加固 9：continueChild 优先走常驻 JS 转发器（零动态 Cordis Effect），失活时优雅退场不崩进程', async () => {
+test('11.3.0 Hardening 9: continueChild prefers the resident JS relay (zero dynamic Cordis Effect) and exits gracefully when inactive without crashing the process', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp113-noeffect-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
@@ -656,7 +656,7 @@ test('11.3.0 加固 9：continueChild 优先走常驻 JS 转发器（零动态 C
                     fn({
                       id: 'child-js',
                       stopReason: 'completed',
-                      lastAssistantMessage: [{ type: 'text', text: '{"status":"done","summary":"通过JS转发器完成","checks":[],"artifacts":[],"commands":[],"openQuestions":[],"nonce":"N2"}' }],
+                      lastAssistantMessage: [{ type: 'text', text: '{"status":"done","summary":"Completed through the JS relay","checks":[],"artifacts":[],"commands":[],"openQuestions":[],"nonce":"N2"}' }],
                     });
                   }
                   childListeners.delete('child-js');
@@ -679,7 +679,7 @@ test('11.3.0 加固 9：continueChild 优先走常驻 JS 转发器（零动态 C
 
     const node = makeNode({ id: 'P1', kind: 'package', parentId: null, nonce: 'N2', deliverable: 'out/doc.md' });
 
-    // 场景 A：经由 childRegistry.subscribeChildEnd，完全不触发 ctx.on 动态 Effect
+    // Scenario A: through childRegistry.subscribeChildEnd, no dynamic ctx.on Effect is triggered at all
     const execViaRelay = createSubagentExecutor10({
       ctx: ctxWithDeadEffect,
       parent: makeAgent(cwd),
@@ -703,11 +703,11 @@ test('11.3.0 加固 9：continueChild 优先走常驻 JS 转发器（零动态 C
         releaseChild: () => {},
       },
     });
-    const okRes = await execViaRelay.continueChild('child-js', node, '补齐交付', 'medium');
-    assert.equal(ctxOnCalls, 0, '注入 subscribeChildEnd 时严禁再调 ctx.on 创建动态 Effect');
+    const okRes = await execViaRelay.continueChild('child-js', node, 'Complete the delivery', 'medium');
+    assert.equal(ctxOnCalls, 0, 'When subscribeChildEnd is injected, ctx.on must never be called again to create a dynamic Effect');
     assert.equal(okRes.report.status, 'done');
 
-    // 场景 B：无转发器且 ctx.on 抛出 INACTIVE_EFFECT 时优雅退场，不抛未捕获崩溃
+    // Scenario B: with no relay and ctx.on throwing INACTIVE_EFFECT, exit gracefully without an uncaught crash
     const execFallback = createSubagentExecutor10({
       ctx: ctxWithDeadEffect,
       parent: makeAgent(cwd),
@@ -719,17 +719,17 @@ test('11.3.0 加固 9：continueChild 优先走常驻 JS 转发器（零动态 C
         webServer: false, systemPrompt: false, tools: false,
       },
     });
-    const failRes = await execFallback.continueChild('child-dead', node, '补齐交付', 'medium');
+    const failRes = await execFallback.continueChild('child-dead', node, 'Complete the delivery', 'medium');
     assert.equal(ctxOnCalls, 1);
     assert.equal(failRes.failureKind, 'fatal');
     assert.equal(failRes.canContinue, false);
-    assert.match(failRes.error ?? '', /热续跑监听失败/);
+    assert.match(failRes.error ?? '', /Hot continuation listener failed/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('11.3.0 加固 10：MISSING_CREDENTIAL 即时判 fatal 且 sendMessage 期间信号中止绝不泄漏 UnhandledPromiseRejection', async () => {
+test('11.3.0 Hardening 10: MISSING_CREDENTIAL is immediately classified fatal, and a signal abort during sendMessage never leaks an UnhandledPromiseRejection', async () => {
   assert.equal(classifyFailure('Subagent failure (code: MISSING_CREDENTIAL)'), 'fatal');
   assert.equal(classifyFailure('llm-pi-ai: no credential for provider route "muse"; apiKeyEnv not set'), 'fatal');
 
@@ -773,17 +773,17 @@ test('11.3.0 加固 10：MISSING_CREDENTIAL 即时判 fatal 且 sendMessage 期�
 
     const node = makeNode({ id: 'P1', kind: 'package', parentId: null, nonce: 'N3', deliverable: 'out/doc.md' });
 
-    // 场景 1：sendMessage 异步等待期间（第 5ms）收到取消信号
+    // Scenario 1: a cancel signal arrives while sendMessage is awaiting asynchronously (at 5 ms)
     const ac = new AbortController();
     setTimeout(() => ac.abort(new Error('SESSION_DISPOSED')), 5);
     const resMidAbort = await exec.continueChild('child-abort-mid', node, 'fix', 'medium', ac.signal);
-    await new Promise((r) => setTimeout(r, 35)); // 等待 sendMessage 原定时落定并刷新微任务队列
+    await new Promise((r) => setTimeout(r, 35)); // Wait for the sendMessage timer to settle and flush the microtask queue
 
     assert.equal(resMidAbort.failureKind, 'fatal');
     assert.equal(resMidAbort.canContinue, false);
-    assert.equal(unhandled.length, 0, 'sendMessage 等待期间信号中止绝不能产生 UnhandledPromiseRejection');
+    assert.equal(unhandled.length, 0, 'A signal abort while awaiting sendMessage must never produce an UnhandledPromiseRejection');
 
-    // 场景 2：传入已提前中止的信号
+    // Scenario 2: pass an already-aborted signal
     const preAc = new AbortController();
     preAc.abort(new Error('PRE_ABORTED'));
     const resPreAbort = await exec.continueChild('child-abort-pre', node, 'fix', 'medium', preAc.signal);

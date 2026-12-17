@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 /**
- * 计算发布物的 SHA-256 完整性凭据（T4 · CC G-12 AGD_PRE / G-15 ALC_DEL 的流程件）。
+ * Compute the SHA-256 integrity credential for release artifacts (the process artifact for T4 · CC G-12 AGD_PRE / G-15 ALC_DEL).
  *
- * 用途：每次发布（npm pack 产物 .tgz、GitHub tag 资产等）后运行本脚本，
- * 把输出的 JSON 清单随 release 一起公布，用户即可在安装前校验下载物完整性
- * （CC AGD_PRE.1「准备程序」与 ALC_DEL.1「交付程序」的落地步骤）。
+ * Purpose: run this script after each release (npm pack output .tgz, GitHub tag assets, etc.),
+ * publish the output JSON manifest with the release, and users can verify the downloaded artifacts' integrity before installing
+ * (the concrete steps for CC AGD_PRE.1 "Preparation Procedure" and ALC_DEL.1 "Delivery Procedure").
  *
- * 用法：
+ * Usage:
  *   node scripts/compute-release-sha256.mjs <file> [<file> ...]
  *   node scripts/compute-release-sha256.mjs dsh-workplan-1.12.0.tgz --out sha256-manifest.json
  *
- * 输出：确定性 JSON（无时间戳、键已排序，两次对同一批文件运行结果逐字节一致，
- * 便于把清单本身也纳入校验）。--out 可同时写入文件。
+ * Output: deterministic JSON (no timestamps, keys sorted; two runs on the same set of files are byte-identical,
+ * so the manifest itself can also be included in verification). --out can also write it to a file.
  *
- * 设计约束：只读输入文件、只写用户显式指定的 --out 路径；不做网络请求；
- * 缺文件即非零退出，绝不输出"看起来像成功"的部分清单。
+ * Design constraints: read-only on input files, only writes the user-specified --out path; no network requests;
+ * a missing file exits non-zero and never outputs a partial manifest that "looks like success".
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -53,8 +53,8 @@ for (const file of args) {
   })
 }
 
-// 对同一批文件确定性输出：entries 本身按命令行顺序，但每个对象键固定；
-// 顶层用 { files: [...] }，不混入时间戳或环境信息。
+// Deterministic output for the same batch of files: entries stay in command-line order, but each object's keys are fixed;
+// the top level uses { files: [...] } and mixes in no timestamps or environment information.
 const manifest = { algorithm: 'sha256', files: entries }
 const text = JSON.stringify(manifest, null, 2) + '\n'
 

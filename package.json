@@ -1,7 +1,7 @@
 {
   "name": "dsh-workplan",
   "version": "11.5.0",
-  "description": "自动把复杂任务拆成小步骤并行干，按难易省钱省Token；遇限流原地续跑不重来，自动验真防遗漏重复，小白也能稳拿高质量成品。 / Splits big tasks in parallel, saves tokens, resumes limits, verifies outputs.",
+  "description": "Automatically splits complex tasks into small parallel steps and saves tokens based on difficulty; resumes in place instead of restarting when rate-limited, automatically verifies for truth and guards against omissions and duplicates, so even beginners can reliably get high-quality deliverables. / Splits big tasks in parallel, saves tokens, resumes limits, verifies outputs.",
   "type": "module",
   "license": "MIT",
   "repository": {

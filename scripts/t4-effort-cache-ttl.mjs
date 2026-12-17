@@ -1,24 +1,24 @@
 #!/usr/bin/env node
 /**
- * T4 推理档位钳制行为验证 —— supportedEffortsCache 的 30 分钟 TTL 边界探针（零依赖、只读）。
+ * T4 behavior verification for reasoning-effort clamping — a 30-minute TTL boundary probe for supportedEffortsCache (zero dependencies, read-only).
  *
- * 证明目标（全程不等待真实 30 分钟）：
- *  1) 首次查询真实回源（resolveModelInfo 调用 +1），缓存写入时刻记为 T0；
- *  2) T0 + 1_799_999 ms（TTL 内 1ms）同键复测必须命中，调用次数不增；
- *  3) T0 + 1_800_000 ms（恰好到期）同键复测必须回源，调用次数 +1；
- *  4) 回源后缓存以本次时刻重新计时（lib/runtime.js:536），再走一轮「TTL-1 命中 / TTL 到期回源」。
+ * What the probe proves (without ever waiting the real 30 minutes):
+ *  1) The first query actually goes to the source (resolveModelInfo call +1); the cache write time is recorded as T0;
+ *  2) At T0 + 1_799_999 ms (1 ms inside the TTL), repeating the same key must hit the cache and the call count must not increase;
+ *  3) At T0 + 1_800_000 ms (exactly expired), repeating the same key must go back to the source, call count +1;
+ *  4) After the re-fetch, the cache restarts timing from this moment (lib/runtime.js:536), and another round of "TTL-1 hit / TTL expiry source" is exercised.
  *
- * 时间控制：只在本进程内替换 globalThis.Date.now（被测代码唯一时间源，见
- * lib/runtime.js:519 与 :536），不修改被测模块、不 sleep、不等待；finally 中恢复原函数。
+ * Time control: replace globalThis.Date.now only inside this process (the only time source for the code under test, see
+ * lib/runtime.js:519 and :536); do not modify the module under test, do not sleep, do not wait; restore the original function in finally.
  *
- * 被测产物：plugins/dsh-workplan/lib/runtime.js（ESM）。
- * 运行方式：cd plugins/dsh-workplan && node scripts/t4-effort-cache-ttl.mjs
- * 退出码：全部断言通过 = 0；任一失败 = 1（并打印实际 calls 与 fakeNow 差值）。
+ * Artifact under test: plugins/dsh-workplan/lib/runtime.js (ESM).
+ * How to run: cd plugins/dsh-workplan && node scripts/t4-effort-cache-ttl.mjs
+ * Exit code: all assertions pass = 0; any failure = 1 (and prints the actual calls and the fakeNow delta).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-const TTL_MS = 30 * 60 * 1000 // 1_800_000ms = 30 分钟
+const TTL_MS = 30 * 60 * 1000 // 1_800_000ms = 30 minutes
 const PROVIDER = 't4ttl'
 const MODEL = 'cache-boundary'
 const EXPECTED_EFFORTS = ['low', 'high', 'max']
@@ -35,19 +35,19 @@ let fakeNow = 0
 let calls = 0
 let clockRestored = false
 
-// 1) 装载真实产物。带查询串的动态 import 会得到独立模块实例，缓存 Map 从空开始，
-//    避免同进程内其它消费者（若有）污染本探针的调用计数。
+// 1) Load the real artifact. A dynamic import with a query string yields an independent module instance, so the
+//    cache Map starts empty and avoids pollution of this probe's call count by any other consumer in the same process.
 const runtime = await import(
   new URL(`../lib/runtime.js?t4ttl=${process.pid}-${realNow()}`, import.meta.url).href
 )
 assert.equal(
   typeof runtime.resolveSupportedEfforts,
   'function',
-  'lib/runtime.js 必须导出 resolveSupportedEfforts',
+  'lib/runtime.js must export resolveSupportedEfforts',
 )
 
-// 假 llm：唯一职责是数「真实回源」次数，并返回固定的三档清单。
-// 首次查询返回 ['low','high','max']；缓存命中时这个函数根本不会被调用。
+// Fake llm: its only job is to count "real source fetches" and return a fixed three-level list.
+// The first query returns ['low','high','max']; on a cache hit this function is never called at all.
 const llm = {
   async resolveModelInfo(provider, model) {
     calls += 1
@@ -57,74 +57,74 @@ const llm = {
   },
 }
 
-// 2) 进程内假时钟：替换范围 = 下方六次查询期间；范围外（import 阶段、断言后）仍是真实时钟。
+// 2) In-process fake clock: replaced for the six queries below; outside that range (import phase, after the assertions) it is the real clock.
 Date.now = () => fakeNow
 const t0 = fakeNow
 try {
   fakeNow = 0
   const first = await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check('首查回源：T0+0ms 调用 +1（calls=1），返回 [' + EXPECTED_EFFORTS.join(',') + ']', () => {
-    assert.deepEqual(first, EXPECTED_EFFORTS, '首查返回值应为 [' + EXPECTED_EFFORTS.join(',') + ']')
-    assert.equal(calls, 1, `首查后 calls 应为 1，实际 ${calls}（now=${fakeNow}）`)
+  check('First query goes to source: T0+0ms call +1 (calls=1), returns [' + EXPECTED_EFFORTS.join(',') + ']', () => {
+    assert.deepEqual(first, EXPECTED_EFFORTS, 'first query should return [' + EXPECTED_EFFORTS.join(',') + ']')
+    assert.equal(calls, 1, `after the first query calls should be 1, got ${calls} (now=${fakeNow})`)
   })
 
   fakeNow = TTL_MS - 1
   const hit = await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check(`未过期命中：T0+${TTL_MS - 1}ms 复测，calls 仍为 1`, () => {
-    assert.deepEqual(hit, EXPECTED_EFFORTS, '命中返回的清单应与首查一致')
-    assert.equal(calls, 1, `TTL 内必须命中缓存，实际 calls=${calls}（now=${fakeNow}）`)
+  check(`Unexpired hit: re-query at T0+${TTL_MS - 1}ms, calls still 1`, () => {
+    assert.deepEqual(hit, EXPECTED_EFFORTS, 'the list returned on a hit should match the first query')
+    assert.equal(calls, 1, `the cache must hit within the TTL, actual calls=${calls} (now=${fakeNow})`)
   })
 
   fakeNow = TTL_MS
   const expired = await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check(`过期回源：T0+${TTL_MS}ms 复测，calls 1→2`, () => {
-    assert.deepEqual(expired, EXPECTED_EFFORTS, '回源返回值应与首查一致')
-    assert.equal(calls, 2, `TTL 边界必须回源，实际 calls=${calls}（now=${fakeNow}）`)
+  check(`Expiry goes to source: re-query at T0+${TTL_MS}ms, calls 1→2`, () => {
+    assert.deepEqual(expired, EXPECTED_EFFORTS, 'the re-fetched value should match the first query')
+    assert.equal(calls, 2, `the TTL boundary must go to the source, actual calls=${calls} (now=${fakeNow})`)
   })
 
-  // 3) 回源后的条目 at = 本次回源时刻（lib/runtime.js:536），据此验证「重新计时」。
+  // 3) After a source fetch the entry's at = this fetch moment (lib/runtime.js:536), which verifies "restart timing".
   const again = await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check('回源后重新入缓存：同一 fakeNow 再查仍命中（calls 仍为 2）', () => {
-    assert.equal(calls, 2, `回源后应立即重新入缓存，实际 calls=${calls}（now=${fakeNow}）`)
+  check('Re-cached after source fetch: another query at the same fakeNow still hits (calls still 2)', () => {
+    assert.equal(calls, 2, `the entry should be re-cached immediately after fetching, actual calls=${calls} (now=${fakeNow})`)
   })
 
   fakeNow = 2 * TTL_MS - 1
   await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check(`第二轮 TTL 内命中：T0+${2 * TTL_MS - 1}ms，calls 仍为 2`, () => {
-    assert.equal(calls, 2, `第二轮 TTL 内应命中，实际 calls=${calls}（now=${fakeNow}）`)
+  check(`Second-round hit within TTL: T0+${2 * TTL_MS - 1}ms, calls still 2`, () => {
+    assert.equal(calls, 2, `the second round should hit within the TTL, actual calls=${calls} (now=${fakeNow})`)
   })
 
   fakeNow = 2 * TTL_MS
   const secondExpiry = await runtime.resolveSupportedEfforts(llm, PROVIDER, MODEL)
-  check(`第二轮 TTL 到期回源：T0+${2 * TTL_MS}ms，calls 2→3`, () => {
-    assert.deepEqual(secondExpiry, EXPECTED_EFFORTS, '第二轮回源返回值应与首查一致')
-    assert.equal(calls, 3, `第二轮边界必须回源，实际 calls=${calls}（now=${fakeNow}）`)
+  check(`Second-round TTL expiry goes to source: T0+${2 * TTL_MS}ms, calls 2→3`, () => {
+    assert.deepEqual(secondExpiry, EXPECTED_EFFORTS, 'the second-round re-fetched value should match the first query')
+    assert.equal(calls, 3, `the second-round boundary must go to the source, actual calls=${calls} (now=${fakeNow})`)
   })
 } catch (err) {
-  console.error(`\n❌ 探针失败：${err && err.message ? err.message : err}`)
-  console.error(`   实际状态：calls=${calls}，fakeNow=${fakeNow}（距 T0 ${fakeNow - t0}ms）`)
+  console.error(`\n❌ Probe failed: ${err && err.message ? err.message : err}`)
+  console.error(`   actual state: calls=${calls}, fakeNow=${fakeNow} (${fakeNow - t0}ms from T0)`)
   throw err
 } finally {
   Date.now = realNow
   clockRestored = Date.now === realNow
 }
 
-check('时钟已恢复：Date.now === 原函数', () => {
-  assert.equal(clockRestored, true, 'Date.now 未恢复为原函数')
+check('Clock restored: Date.now === original function', () => {
+  assert.equal(clockRestored, true, 'Date.now was not restored to the original function')
 })
 
-// 4) 源码级佐证（补充证据，不替代上面的行为断言）：
-//    TTL 常量字面量必须是 30*60*1000，即 1_800_000ms，位置见 lib/runtime.js:507。
+// 4) Source-level corroboration (supplementary evidence; does not replace the behavior assertions above):
+//    The TTL constant literal must be 30*60*1000, i.e. 1_800_000ms; see lib/runtime.js:507.
 const source = fs.readFileSync(new URL('../lib/runtime.js', import.meta.url), 'utf8')
 const ttlMatch = source.match(
   /const SUPPORTED_EFFORTS_CACHE_TTL_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000\s*;/,
 )
-check('源码佐证：TTL 常量 = 30*60*1000 = 1_800_000ms（lib/runtime.js:507）', () => {
-  assert.ok(ttlMatch, '未在 lib/runtime.js 中找到 TTL 常量定义')
+check('Source corroboration: TTL constant = 30*60*1000 = 1_800_000ms (lib/runtime.js:507)', () => {
+  assert.ok(ttlMatch, 'TTL constant definition not found in lib/runtime.js')
 })
 const ttlLine = ttlMatch ? source.slice(0, ttlMatch.index).split('\n').length : -1
 
 console.log(
-  `\n=== 全部通过：${passed.length} 项；resolveModelInfo 累计调用 ${calls} 次；` +
-    `TTL=${TTL_MS}ms；常量行 lib/runtime.js:${ttlLine} ===`,
+  `\n=== All passed: ${passed.length} checks; resolveModelInfo called ${calls} times in total; ` +
+    `TTL=${TTL_MS}ms; constant line lib/runtime.js:${ttlLine} ===`,
 )

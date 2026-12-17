@@ -1,4 +1,4 @@
-// 11.1 真实缺陷回归：旧版股票/拥堵计划里出现过的坑，逐条钉死。
+// 11.1 real defect regressions: every pitfall seen in the old stock/congestion plans, pinned down one by one.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
@@ -17,24 +17,24 @@ function serviceWith(planJson, options = {}) {
   return { cwd, ctx, service, agent: makeAgent(cwd) }
 }
 
-test('回归：只读包 + 结构化文件验收 → 解析时自动改为可写，不再“验收永远过不了”', () => {
+test('Regression: read-only package + structured file acceptance → automatically made writable during parsing, no longer "acceptance can never pass"', () => {
   const json = JSON.stringify({
-    intent: '取数',
-    requirements: [{ id: 'R1', text: '基线数据表文件存在' }],
+    intent: 'Fetch data',
+    requirements: [{ id: 'R1', text: 'Baseline data table file exists' }],
     packages: [
       {
-        title: '取数',
-        goal: '取历史数据',
+        title: 'Fetch data',
+        goal: 'Fetch historical data',
         deliverable: 'data/base.csv',
         readOnly: true,
         taskKind: 'data',
         workload: 'medium',
         difficulty: 3,
         effort: 'high',
-        effortWhy: '要取数',
+        effortWhy: 'Needs data fetching',
         covers: ['R1'],
         inputs: [],
-        acceptance: [{ text: '文件存在', check: { kind: 'file', path: 'data/base.csv', minBytes: 1 } }],
+        acceptance: [{ text: 'File exists', check: { kind: 'file', path: 'data/base.csv', minBytes: 1 } }],
         quality: [],
         steps: [],
         dependsOn: [],
@@ -45,27 +45,27 @@ test('回归：只读包 + 结构化文件验收 → 解析时自动改为可写
   const parsed = parsePlanPayload(json)
   assert.equal(parsed.ok, true)
   assert.equal(parsed.value.packages[0].readOnly, false)
-  assert.ok(parsed.value.warnings.some((item) => item.includes('只读')))
+  assert.ok(parsed.value.warnings.some((item) => item.includes('read-only')))
 })
 
-test('回归：子代理 max-tokens 但交卷 JSON 完整 → 照常接收，不整段重跑', async () => {
+test('Regression: subagent hits max-tokens but the submission JSON is complete → accepted normally, no full rerun', async () => {
   const planJson = JSON.stringify({
-    intent: '写报告',
-    requirements: [{ id: 'R1', text: '最终报告存在' }],
+    intent: 'Write report',
+    requirements: [{ id: 'R1', text: 'Final report exists' }],
     packages: [
       {
-        title: '写报告',
-        goal: '写报告',
+        title: 'Write report',
+        goal: 'Write report',
         deliverable: 'out/final.md',
         readOnly: false,
         taskKind: 'doc',
         workload: 'small',
         difficulty: 2,
         effort: 'medium',
-        effortWhy: '简单写作',
+        effortWhy: 'Simple writing',
         covers: ['R1'],
         inputs: [],
-        acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
+        acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
         quality: [],
         steps: [],
         dependsOn: [],
@@ -75,19 +75,19 @@ test('回归：子代理 max-tokens 但交卷 JSON 完整 → 照常接收，不
   })
   const { cwd, service, agent } = serviceWith(planJson, {
     subagent: async (brief) => {
-      const deliverable = /【主产物】\n([^\n]+)/.exec(brief)?.[1]?.trim() ?? ''
+      const deliverable = /\[Primary Artifact\]\n([^\n]+)/.exec(brief)?.[1]?.trim() ?? ''
       const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? ''
       const path = join(cwd, deliverable)
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, '报告正文，足够长。')
+      writeFileSync(path, 'Report body text, long enough.')
       return {
         output: [
           {
             type: 'text',
             text: JSON.stringify({
               status: 'done',
-              summary: '完成',
-              checks: [{ id: 'A1', result: 'pass', evidence: '已写' }],
+              summary: 'Done',
+              checks: [{ id: 'A1', result: 'pass', evidence: 'Written' }],
               artifacts: [{ path: deliverable, bytes: statSync(path).size, sha256: null }],
               commands: [],
               facts: {},
@@ -100,7 +100,7 @@ test('回归：子代理 max-tokens 但交卷 JSON 完整 → 照常接收，不
       }
     },
   })
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Write a report', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
   assert.equal(run.state, 'done')
   const loaded = service.store.load(decision.plan.planId)
@@ -108,26 +108,26 @@ test('回归：子代理 max-tokens 但交卷 JSON 完整 → 照常接收，不
   assert.equal(loaded.nodes[0].state, 'done')
 })
 
-test('回归：用户回答自动变成需求并补进覆盖，不会只写进备注', async () => {
+test('Regression: user answers automatically become requirements and are added to coverage, not just written to notes', async () => {
   const planJson = JSON.stringify({
-    intent: '写报告',
-    requirements: [{ id: 'R1', text: '最终报告存在' }],
+    intent: 'Write report',
+    requirements: [{ id: 'R1', text: 'Final report exists' }],
     assumptions: [],
-    questions: [{ id: 'q1', question: '报告用哪种口径？', options: ['最新口径'], default: '最新口径' }],
+    questions: [{ id: 'q1', question: 'Which basis should the report use?', options: ['Latest basis'], default: 'Latest basis' }],
     packages: [
       {
-        title: '写报告',
-        goal: '写报告',
+        title: 'Write report',
+        goal: 'Write report',
         deliverable: 'out/final.md',
         readOnly: false,
         taskKind: 'doc',
         workload: 'small',
         difficulty: 2,
         effort: 'medium',
-        effortWhy: '简单写作',
+        effortWhy: 'Simple writing',
         covers: ['R1'],
         inputs: [],
-        acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
+        acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
         quality: [],
         steps: [],
         dependsOn: [],
@@ -137,9 +137,9 @@ test('回归：用户回答自动变成需求并补进覆盖，不会只写进�
   })
   const { service, agent } = serviceWith(planJson, {
     config: { autoRun: false, planApproval: false },
-    ask: async () => ({ answers: [{ id: 'q1', selected: ['最新口径'] }] }),
+    ask: async () => ({ answers: [{ id: 'q1', selected: ['Latest basis'] }] }),
   })
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Write a report', mode: 'force' })
   assert.equal(decision.plan.state, 'awaiting-confirm')
   const asked = await service.askClarifications({
     sessionId: 'session-root',
@@ -152,25 +152,25 @@ test('回归：用户回答自动变成需求并补进覆盖，不会只写进�
   assert.ok(loaded.requirements.some((item) => item.source === 'answer'))
   const covered = new Set(loaded.nodes.flatMap((node) => node.covers ?? []))
   for (const requirement of loaded.requirements.filter((item) => item.source === 'answer')) {
-    assert.ok(covered.has(requirement.id), `回答需求 ${requirement.id} 没有被任何节点覆盖`)
+    assert.ok(covered.has(requirement.id), `Answered requirement ${requirement.id} is not covered by any node`)
   }
 })
 
-test('回归：8 个包也能一次拆完并全部执行（自适应规模）', async () => {
+test('Regression: 8 packages can be decomposed in one pass and all executed (adaptive scale)', async () => {
   const packages = Array.from({ length: 8 }, (_, index) => ({
-    title: `包${index + 1}`,
-    goal: `完成第 ${index + 1} 部分`,
+    title: `Package ${index + 1}`,
+    goal: `Complete part ${index + 1}`,
     deliverable: `out/p${index + 1}.md`,
     readOnly: false,
     taskKind: 'doc',
     workload: 'small',
     difficulty: 2,
     effort: 'low',
-    effortWhy: '独立小段',
+    effortWhy: 'Independent small section',
     covers: [`R${index + 1}`],
     inputs: [],
     acceptance: [
-      { text: '文件存在', check: { kind: 'file', path: `out/p${index + 1}.md`, minBytes: 1 } },
+      { text: 'File exists', check: { kind: 'file', path: `out/p${index + 1}.md`, minBytes: 1 } },
     ],
     quality: [],
     steps: [],
@@ -178,32 +178,32 @@ test('回归：8 个包也能一次拆完并全部执行（自适应规模）', 
     lanes: [],
   }))
   const planJson = JSON.stringify({
-    intent: '写 8 段',
+    intent: 'Write 8 sections',
     requirements: packages.map((item, index) => ({ id: `R${index + 1}`, text: item.goal })),
     packages,
   })
   const { service, ctx, agent } = serviceWith(planJson)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写 8 段内容', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Write 8 sections of content', mode: 'force' })
   assert.equal(decision.plan.nodes.length, 8)
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
   assert.equal(run.state, 'done')
   assert.equal(run.done, 8)
-  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('任务规划器')).length, 1)
+  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('Task Planner')).length, 1)
 })
 
-test('回归：结构化验收通过但子代理没写 checks，也算通过（插件自己查文件）', () => {
+test('Regression: structured acceptance passes but subagent wrote no checks, still counts as passed (plugin checks the files itself)', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-reg-v-'))
   mkdirSync(join(cwd, 'out'), { recursive: true })
-  writeFileSync(join(cwd, 'out/final.md'), '足够长的正文')
+  writeFileSync(join(cwd, 'out/final.md'), 'Sufficiently long body')
   const node = {
     id: 'P1',
     kind: 'package',
     parentId: null,
-    title: '写',
-    goal: '写',
+    title: 'Write',
+    goal: 'Write',
     inputs: [],
     deliverable: 'out/final.md',
-    acceptance: [{ id: 'A1', text: '存在', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
+    acceptance: [{ id: 'A1', text: 'Exists', check: { kind: 'file', path: 'out/final.md', minBytes: 1 } }],
     quality: [],
     dependsOn: [],
     readOnly: false,
@@ -228,7 +228,7 @@ test('回归：结构化验收通过但子代理没写 checks，也算通过（�
     node,
     {
       status: 'done',
-      summary: '完成',
+      summary: 'Done',
       checks: [],
       artifacts: [],
       commands: [],

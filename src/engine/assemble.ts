@@ -1,7 +1,7 @@
-// 11.5.0 通用跨格式确定性装订机（0 Token）：
-//   - DAG 终端车道自动筛选（已由同包下游车道消费整合的中间切片不再重复叠加）；
-//   - HTML 章节与正文重叠去重护栏 + 通用交付物重复/损坏自检（detectDeliverableCorruption）；
-//   - 支持 JSON / CSV / HTML / 跨格式（CSV+MD → JSON 无损转码）＋ 智能汇总元键补齐。
+// 11.5.0 Universal cross-format deterministic assembler (0 tokens):
+//   - DAG terminal-lane auto-selection (intermediate slices already consumed by downstream lanes in the same package are no longer stacked twice);
+//   - HTML section/body overlap dedup guard + generic deliverable duplicate/corruption self-check (detectDeliverableCorruption);
+//   - Supports JSON / CSV / HTML / cross-format (CSV+MD → JSON lossless transcoding) + smart summary metadata key backfill.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { Artifact, NodeReport, WorkNode } from './types.js';
@@ -34,7 +34,7 @@ export interface AssembleAnalysis {
   anyHtml: boolean;
   deliverableExt: string;
   goalMentionsJson: boolean;
-  /** 11.5.0：已被同包下游车道消费整合、归并时跳过的上游中间车道 ID */
+  /** 11.5.0: upstream intermediate lane IDs already consumed and merged by downstream lanes in the same package, skipped during merge */
   skippedConsumedLanes?: string[];
 }
 
@@ -108,8 +108,8 @@ export function analyzeAssemble(
   reports: readonly NodeReport[],
   cwd: string,
 ): AssembleAnalysis {
-  // 11.5.0 同包 DAG 终端车道识别：若车道 A 已被同包另一条车道 B 消费（B.dependsOn 含 A.id 或 B.inputs 含 A 产物），
-  // 说明 B 已是整合制品，归并只装配终端车道，彻底根除“主报告被重塞双份片段”。
+  // 11.5.0 same-package DAG terminal-lane detection: if lane A has been consumed by another lane B in the same package (B.dependsOn includes A.id or B.inputs includes A's artifact),
+  // then B is already the integrated artifact; merge assembles terminal lanes only, completely eliminating "the main report being stuffed with duplicate fragments".
   const consumedLaneIds = new Set<string>();
   const laneOutputs = lanes.map((lane, index) => {
     const outSet = new Set<string>();
@@ -161,12 +161,12 @@ export function analyzeAssemble(
     const lane = lanes[index];
     const artifact = firstFileArtifact(reports[index], lane?.deliverable ?? '');
     if (!artifact) {
-      gaps.push(`车道 ${lane?.id ?? index + 1} 没有可拼接的文件产物`);
+      gaps.push(`Lane ${lane?.id ?? index + 1} has no file artifact to concatenate`);
       continue;
     }
     const absolute = isAbsolute(artifact.path) ? artifact.path : resolve(cwd, artifact.path);
     if (!existsSync(absolute)) {
-      gaps.push(`车道 ${lane?.id ?? index + 1} 产物不存在：${artifact.path}`);
+      gaps.push(`Lane ${lane?.id ?? index + 1} artifact does not exist: ${artifact.path}`);
       continue;
     }
     try {
@@ -181,7 +181,7 @@ export function analyzeAssemble(
         ...(parsed.ok ? { value: parsed.value } : {}),
       });
     } catch (error) {
-      gaps.push(`车道 ${lane?.id ?? index + 1} 产物读取失败：${error instanceof Error ? error.message : String(error)}`);
+      gaps.push(`Lane ${lane?.id ?? index + 1} artifact read failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -210,31 +210,31 @@ export function planAssemble(
   const describe = (): string => {
     const total = analysis.chunks.length;
     const kinds = analysis.allObjects
-      ? '合法 JSON 对象'
+      ? 'valid JSON object'
       : analysis.allArrays
-        ? '合法 JSON 数组'
+        ? 'valid JSON array'
         : analysis.allJson
-          ? '合法 JSON'
+          ? 'valid JSON'
           : analysis.anyHtml
-            ? 'HTML 文本'
-            : '文本';
+            ? 'HTML text'
+            : 'text';
     const skipNote =
       analysis.skippedConsumedLanes && analysis.skippedConsumedLanes.length > 0
-        ? `（已跳过已被终端车道吸收的 ${analysis.skippedConsumedLanes.join('、')}）`
+        ? ` (skipped ${analysis.skippedConsumedLanes.join(', ')} already absorbed by terminal lanes)`
         : '';
-    return `${total} 个终端产物均为${kinds}${skipNote}`;
+    return `${total} terminal artifacts, all ${kinds}${skipNote}`;
   };
 
   if (mode === 'none') {
-    return { mode: 'none', reason: '模型明确指定不装配（车道已直接产出最终文件）', conflict: false, question: '' };
+    return { mode: 'none', reason: 'The model explicitly requested no assembly (the lanes already produced the final files directly)', conflict: false, question: '' };
   }
   if (analysis.gaps.length > 0) {
-    return { mode: mode === 'json' ? 'json' : 'concat', reason: `有车道产物缺失（${analysis.gaps.length} 处）`, conflict: false, question: '' };
+    return { mode: mode === 'json' ? 'json' : 'concat', reason: `Lane artifacts are missing (${analysis.gaps.length} places)`, conflict: false, question: '' };
   }
   if (mode === 'csv' || analysis.deliverableExt === '.csv' || analysis.deliverableExt === '.tsv') {
     return {
       mode: 'csv',
-      reason: `${describe()}，按列头合并（保留一行表头）`,
+      reason: `${describe()}, merged by column headers (one header row kept)`,
       conflict: false,
       question: '',
     };
@@ -244,24 +244,24 @@ export function planAssemble(
     if (mode === 'json' || (mode === 'auto' && expectsJsonFile)) {
       return {
         mode: 'json',
-        reason: `${describe()}，将按跨格式 0-Token 确定性转码合并为合法 JSON`,
+        reason: `${describe()}, transcoded deterministically cross-format with 0 tokens into valid JSON`,
         conflict: false,
         question: '',
       };
     }
-    return { mode: 'concat', reason: `${describe()}，按文本顺序拼接`, conflict: false, question: '' };
+    return { mode: 'concat', reason: `${describe()}, concatenated in text order`, conflict: false, question: '' };
   }
   if (mode === 'json' || mode === 'auto') {
-    return { mode: 'json', reason: `${describe()}，按 JSON 合并`, conflict: false, question: '' };
+    return { mode: 'json', reason: `${describe()}, merged as JSON`, conflict: false, question: '' };
   }
 
   const expectsJsonFile = analysis.deliverableExt === '.json' || analysis.goalMentionsJson;
   if (!expectsJsonFile) {
-    return { mode: 'concat', reason: `${describe()}，按模型意见文本拼接`, conflict: false, question: '' };
+    return { mode: 'concat', reason: `${describe()}, concatenated as text per the model's opinion`, conflict: false, question: '' };
   }
   return {
     mode: 'json',
-    reason: `${describe()} 且最终产物为 JSON，自动采用合法 JSON 合并`,
+    reason: `${describe()} and the final artifact is JSON, automatically merging as valid JSON`,
     conflict: false,
     question: '',
   };
@@ -301,7 +301,7 @@ function stripFragmentWrappers(html: string): {
       scripts.push(block);
       return '';
     });
-  // 若片段意外自带外层壳，提取 body 内部内容避免重复 <html>/<body>
+  // If a fragment unexpectedly carries an outer shell, extract the body contents to avoid duplicate <html>/<body>
   const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(rest);
   if (bodyMatch) {
     rest = bodyMatch[1] ?? '';
@@ -327,7 +327,7 @@ function slotCandidateIds(fragmentPath: string, fragmentBody: string): string[] 
 
 function injectIntoSlot(shell: string, slotId: string, content: string): { html: string; inserted: boolean } {
   const escapedId = slotId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // 匹配空槽位（仅含注释、空白或空子 placeholder div），保留外层容器标签并替换内部占位符
+  // Match an empty slot (containing only comments, whitespace, or an empty child placeholder div), keep the outer container tag and replace the inner placeholder
   const pattern = new RegExp(
     `(<(?:div|section)\\b[^>]*\\bid=["']${escapedId}["'][^>]*>)([\\s\\S]*?)(<\\/(?:div|section)>)`,
     'i',
@@ -374,9 +374,9 @@ function extractNormalizedHtmlHeadings(html: string, maxTagLevel = 3): string[] 
 }
 
 /**
- * 11.5.0 通用结构损坏自检（0 Token）：
- * - .json：校验严格 JSON 语法合法性；
- * - .html/.htm：拦截多个 <!DOCTYPE>/<html> 外壳或成组主标题高度重复（双份叠装损坏）。
+ * 11.5.0 Generic structural-corruption self-check (0 tokens):
+ * - .json: validate strict JSON syntax;
+ * - .html/.htm: catch multiple <!DOCTYPE>/<html> shells or highly duplicated sets of major headings (double-stacked corruption).
  */
 export function detectDeliverableCorruption(filePath: string, rawText: string): string | null {
   const cleanPath = String(filePath ?? '').trim().toLowerCase();
@@ -388,7 +388,7 @@ export function detectDeliverableCorruption(filePath: string, rawText: string): 
       JSON.parse(text);
       return null;
     } catch (error) {
-      return `JSON 语法损坏（${filePath}）：${error instanceof Error ? error.message : String(error)}`;
+      return `JSON syntax is corrupted (${filePath}): ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -396,7 +396,7 @@ export function detectDeliverableCorruption(filePath: string, rawText: string): 
     const doctypeCount = (text.match(/<!doctype\s+html\b/gi) ?? []).length;
     const htmlTagCount = (text.match(/<html\b/gi) ?? []).length;
     if (doctypeCount > 1 || htmlTagCount > 1) {
-      return `HTML 结构损坏（${filePath}）：检测到 ${Math.max(doctypeCount, htmlTagCount)} 份 <html> 文档外壳被重复拼接`;
+      return `HTML structure is corrupted (${filePath}): detected ${Math.max(doctypeCount, htmlTagCount)} <html> document shells concatenated repeatedly`;
     }
     const majorHeadings = extractNormalizedHtmlHeadings(text, 2).filter((h) => h.length >= 4);
     if (majorHeadings.length >= 4) {
@@ -405,7 +405,7 @@ export function detectDeliverableCorruption(filePath: string, rawText: string): 
       const totalDistinct = counts.size;
       const duplicatedDistinct = [...counts.values()].filter((c) => c >= 2).length;
       if (duplicatedDistinct >= 2 && duplicatedDistinct / totalDistinct >= 0.5) {
-        return `HTML 结构损坏（${filePath}）：${duplicatedDistinct}/${totalDistinct} 组主标题重复出现，疑似整篇内容被二次拼接`;
+        return `HTML structure is corrupted (${filePath}): ${duplicatedDistinct}/${totalDistinct} sets of major headings appear repeatedly; the whole document appears to have been concatenated twice`;
       }
     }
   }
@@ -413,10 +413,10 @@ export function detectDeliverableCorruption(filePath: string, rawText: string): 
 }
 
 /**
- * 智能合并 HTML 文档与片段：
- * 始终以完整 `<!DOCTYPE html>` 外壳为主干，跳过已被外壳内嵌的重叠片段，
- * 再提取各片段 `<style>` 注入 `<head>`，`<script>` 注入 `</body>` 前，HTML 正文按语义槽位或 `</main>`/`</body>` 安全落位，
- * 绝不把 `<style>` 裸拼在 `<!DOCTYPE html>` 之前，也不重复叠装已吸收的片段。
+ * Smart merge of HTML documents and fragments:
+ * Always use the complete `<!DOCTYPE html>` shell as the trunk, skipping overlapping fragments already embedded in the shell,
+ * then extract each fragment's `<style>` and inject it into `<head>`, inject `<script>` before `</body>`, and place the HTML body safely by semantic slot or before `</main>`/`</body>`,
+ * never concatenating `<style>` raw before `<!DOCTYPE html>`, and never stacking already-absorbed fragments again.
  */
 export function assembleHtmlChunks(chunks: readonly ContentChunk[]): string {
   const shellIndex = pickHtmlShellIndex(chunks);
@@ -437,7 +437,7 @@ export function assembleHtmlChunks(chunks: readonly ContentChunk[]): string {
     const extracted = stripFragmentWrappers(chunk.text);
     if (!extracted.body) continue;
 
-    // HTML 章节/正文重叠去重护栏：若外壳已含片段 ≥60% 核心标题或完整特征段，说明终端外壳已内嵌该片段，跳过注入
+    // HTML section/body overlap dedup guard: if the shell already contains ≥60% of the fragment's core headings or its full signature passage, the terminal shell has already embedded the fragment, so skip injection
     const fragHeadings = extractNormalizedHtmlHeadings(extracted.body, 3);
     let matchedHeadings = 0;
     for (const h of fragHeadings) {
@@ -511,7 +511,7 @@ function coerceCell(raw: string): string | number | boolean {
   return raw;
 }
 
-/** RFC-4180 兼容 CSV/TSV 解析器（支持带引号逗号与换行，0 Token 转结构化 JSON） */
+/** RFC-4180-compatible CSV/TSV parser (supports quoted commas and newlines; 0-token structured JSON conversion) */
 export function parseDelimitedTable(
   rawText: string,
   delimiter: ',' | '\t' = ',',
@@ -693,7 +693,7 @@ export function writeAssembled(
     return { ok: false, gaps: analysis.gaps, artifact: null, mode: 'none', reason };
   }
   if (analysis.chunks.length === 0) {
-    return { ok: false, gaps: ['没有可装配的车道产物'], artifact: null, mode: 'none', reason };
+    return { ok: false, gaps: ['No lane artifacts to assemble'], artifact: null, mode: 'none', reason };
   }
 
   let body: string;
@@ -731,7 +731,7 @@ export function writeAssembled(
   } catch (error) {
     return {
       ok: false,
-      gaps: [`归并装配写文件失败：${error instanceof Error ? error.message : String(error)}`],
+      gaps: [`Failed to write the assembled merge file: ${error instanceof Error ? error.message : String(error)}`],
       artifact: null,
       mode: 'none',
       reason,
@@ -745,10 +745,10 @@ function mergeCsv(
   const text = (chunk: ContentChunk): string =>
     String(chunk.text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
   const first = chunks[0];
-  if (!first) return { ok: false, gaps: ['没有可装配的车道产物'] };
+  if (!first) return { ok: false, gaps: ['No lane artifacts to assemble'] };
   const firstLines = text(first).split('\n').filter((line) => line.trim().length > 0);
   const header = firstLines[0]?.trim() ?? '';
-  if (!header) return { ok: false, gaps: [`车道 ${first.lane} 的 CSV 没有表头`] };
+  if (!header) return { ok: false, gaps: [`Lane ${first.lane} CSV has no header`] };
 
   const rows: string[] = [];
   const gaps: string[] = [];
@@ -756,7 +756,7 @@ function mergeCsv(
     const lines = text(chunk).split('\n').filter((line) => line.trim().length > 0);
     const chunkHeader = lines[0]?.trim() ?? '';
     if (chunkHeader !== header) {
-      gaps.push(`车道 ${chunk.lane} 的 CSV 列头与第一份不一致：${chunkHeader.slice(0, 120)}`);
+      gaps.push(`Lane ${chunk.lane} CSV column headers do not match the first: ${chunkHeader.slice(0, 120)}`);
       continue;
     }
     rows.push(...lines.slice(1));

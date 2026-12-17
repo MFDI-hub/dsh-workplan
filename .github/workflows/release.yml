@@ -1,12 +1,12 @@
-# release.yml — 自动发布流水线（构建 → 测试 → 发布）
+# release.yml — automated release pipeline (build → test → release)
 #
-# 触发方式（触发条件）：
-#   - 推送 tag（形如 v3.0.1）→ 走完整链路：build（构建）+ test（测试）+ release（发布）
-#   - 推送到 main 分支、或开 Pull Request → 只跑 build + test（不打 tag、不发布）
-#   - 手动 workflow_dispatch → 同「推送到 main」；若手动跑到某个 tag 上，也会触发发布
+# Triggers:
+#   - Push a tag (such as v3.0.1) → full chain: build + test + release
+#   - Push to the main branch or open a Pull Request → run only build + test (no tag, no release)
+#   - Manual workflow_dispatch → same as pushing to main; if run manually on a tag, it also triggers release
 #
-# 步骤顺序（不可颠倒）：build → test → release，
-# 由 jobs.<name>.needs 表达先后依赖：构建先于测试，测试先于发布。
+# Step order (must not be inverted): build → test → release.
+# jobs.<name>.needs expresses the dependencies: build precedes test, and test precedes release.
 
 name: release
 
@@ -17,12 +17,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# 默认最小权限：只读（最小权限原则）。发布 job 单独放开写权限。
+# Minimal permissions by default: read-only (least privilege). The release job alone gets write permission.
 permissions:
   contents: read
 
 jobs:
-  # 第 1 步 · 构建：类型检查（tsc）+ 产出构建物 + 校验「提交的构建产物没有过期」。
+  # Step 1 · Build: type-check (tsc) + produce build artifacts + verify that committed build output is not stale.
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -31,26 +31,26 @@ jobs:
       matrix:
         node-version: [22, 26]
     steps:
-      - name: 检出代码
+      - name: Check out code
         uses: actions/checkout@v4
 
-      - name: 安装 Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
-      - name: 安装依赖
+      - name: Install dependencies
         run: npm ci
 
-      - name: 构建（tsc 类型检查并产出 lib/ 与 client.js）
+      - name: Build (tsc type check and emit lib/ and client.js)
         run: npm run build
 
-      - name: 校验提交的构建产物没有过期
+      - name: Verify that committed build output is not stale
         run: test -z "$(git status --porcelain -- lib client.js)"
 
-  # 第 2 步 · 测试：依赖 build 完成。npm test 会重新构建后运行全部用例，
-  # 内置「版本四处一致」「计时器句柄分类」「cancelled===0」等硬断言。
+  # Step 2 · Test: depends on build. npm test rebuilds and then runs all cases,
+  # with built-in hard assertions such as "version consistent in four places", "timer handle classification", and "cancelled===0".
   test:
     name: Test
     needs: build
@@ -60,68 +60,68 @@ jobs:
       matrix:
         node-version: [22, 26]
     steps:
-      - name: 检出代码
+      - name: Check out code
         uses: actions/checkout@v4
 
-      - name: 安装 Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
-      - name: 安装依赖
+      - name: Install dependencies
         run: npm ci
 
-      - name: 运行测试
+      - name: Run tests
         run: npm test
 
-  # 第 3 步 · 发布：只在推送 tag 时运行，依赖 test 全部通过。
-  # 顺序：校验版本一致 → 构建 → 打包 tgz → 创建 GitHub Release（必须带 tgz 制品）→ 发布 npm。
+  # Step 3 · Release: runs only when a tag is pushed and depends on the test job passing.
+  # Order: verify version consistency → build → package tgz → create GitHub Release (must attach tgz artifacts) → publish to npm.
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
     runs-on: ubuntu-latest
     permissions:
-      contents: write    # 创建 GitHub Release 需要
-      id-token: write    # npm publish --provenance 需要
+      contents: write    # Required to create a GitHub Release
+      id-token: write    # Required for npm publish --provenance
     steps:
-      - name: 检出代码
+      - name: Check out code
         uses: actions/checkout@v4
 
-      - name: 安装 Node.js（并指向 npm 官方源）
+      - name: Set up Node.js (and point to the official npm registry)
         uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org/
           cache: npm
 
-      - name: 安装依赖
+      - name: Install dependencies
         run: npm ci
 
-      - name: 校验 tag 与 package.json 版本一致
+      - name: Verify that the tag matches the package.json version
         run: |
           pkg_version="$(node -p "require('./package.json').version")"
           tag_version="${GITHUB_REF_NAME#v}"
           if [ "$pkg_version" != "$tag_version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 package.json version ${pkg_version} 不一致"
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${pkg_version}"
             exit 1
           fi
-          echo "版本一致：tag=${tag_version}，package.json=${pkg_version}"
+          echo "Versions match: tag=${tag_version}, package.json=${pkg_version}"
 
-      - name: 构建
+      - name: Build
         run: npm run build
 
-      - name: 打包 tgz 制品
+      - name: Package the tgz artifact
         run: npm pack
 
-      - name: 创建 GitHub Release（幂等：Release 已存在则上传覆盖资产，避免重跑时因已存在而失败）
+      - name: "Create GitHub Release (idempotent: if the Release already exists, upload and overwrite its assets so reruns do not fail)"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "Release ${GITHUB_REF_NAME} 已存在，跳过创建，直接上传/覆盖资产"
+            echo "Release ${GITHUB_REF_NAME} already exists; skipping creation and uploading/overwriting assets directly"
             gh release upload "${GITHUB_REF_NAME}" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber \
@@ -143,12 +143,12 @@ jobs:
             fi
           fi
 
-      - name: 发布到 npm（官方索引源）
+      - name: Publish to npm (official registry)
         run: |
           set -e
           VERSION="${GITHUB_REF_NAME#v}"
           if npm view "dsh-workplan@${VERSION}" version >/dev/null 2>&1; then
-            echo "dsh-workplan@${VERSION} 已在索引源存在（本地已先行发布），跳过发布以保持幂等"
+            echo "dsh-workplan@${VERSION} already exists in the registry (published locally first); skipping publish to stay idempotent"
           else
             npm publish --provenance --access public
           fi

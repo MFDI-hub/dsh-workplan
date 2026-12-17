@@ -1,34 +1,34 @@
-# 安全策略 / Security Policy
+# Security Policy
 
-## 支持范围
+## Supported Versions
 
-| 版本 | 安全修复 | 说明 |
+| Version | Security fixes | Notes |
 |---|---|---|
-| 11.1.x | ✅ 接收 | 当前发布线 |
-| 11.0.x | ⚠️ 仅重大问题 | 建议升级到 11.1.x |
-| ≤ 10.x | ❌ 不再单独修复 | 建议升级到 11.1.x |
+| 11.1.x | ✅ Accepted | Current release line |
+| 11.0.x | ⚠️ Major issues only | Upgrade to 11.1.x is recommended |
+| ≤ 10.x | ❌ No longer fixed individually | Upgrade to 11.1.x is recommended |
 
-## 这个插件能做什么
+## What This Plugin Can Do
 
-- 在用户会话里创建计划、派子代理、读取计划声明过的产物。
-- 写入自己的计划目录（默认 `~/.dsh/workplan/v11/`）与任务产物。
-- 结构化验收只读文件，不执行模型写出的任何 shell 命令。
-- 产物路径必须相对计划工作目录，`..` 与绝对路径一律拒绝。
+- Create plans in the user session, dispatch subagents, and read artifacts declared by the plan.
+- Write to its own plan directory (default `~/.dsh/workplan/v11/`) and to task artifacts.
+- Structural acceptance checks only read files; they never execute any shell command produced by the model.
+- Artifact paths must be relative to the plan working directory; `..` and absolute paths are always rejected.
 
-## 边界
+## Boundaries
 
-- 插件不提升权限、不绕过宿主沙箱、不读取计划目录之外的文件。
-- 子代理的写入范围由任务书与宿主审计共同约束；只读节点出现未声明写入会被判失败。
-- 计划文件是事实来源；索引损坏不会导致计划丢失。
+- The plugin does not escalate privileges, bypass the host sandbox, or read files outside the plan directory.
+- Subagent write scope is constrained jointly by the task brief and host auditing; an undeclared write by a read-only node is judged a failure.
+- Plan files are the source of truth; a corrupt index will not cause plans to be lost.
 
-## 报告问题
+## Reporting Issues
 
-请通过仓库 Issues 报告，附上：版本号、复现步骤、计划 id、相关日志。
-不要在 Issue 里粘贴密钥、令牌或用户隐私数据。
+Please report through the repository Issues with: version number, reproduction steps, plan id, and relevant logs.
+Do not paste secrets, tokens, or private user data into an Issue.
 
-## 我们不宣称什么
+## What We Do Not Claim
 
-本插件没有 Common Criteria 证书，也不宣称“已通过 ISO/IEC 15408”。
-这里只声明可复核的工程事实：路径约束、只读审计、结构化验收与回归测试。
+This plugin has no Common Criteria certificate and does not claim "ISO/IEC 15408 certified".
+It only asserts verifiable engineering facts: path constraints, read-only auditing, structural acceptance, and regression tests.
 
 MIT License.

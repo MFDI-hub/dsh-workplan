@@ -1,5 +1,5 @@
-// 基线度量：对当前安装的插件（v8 或 v9）统计"模型可见成本"与代码规模。
-// 用法：node scripts/v9-baseline-metrics.mjs [--out <file.json>]
+// Baseline metrics: for the currently installed plugin (v8 or v9), measure "model-visible cost" and code size.
+// Usage: node scripts/v9-baseline-metrics.mjs [--out <file.json>]
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'

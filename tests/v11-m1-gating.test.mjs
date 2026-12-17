@@ -72,7 +72,7 @@ function settle(service, planId, timeoutMs = 10000) {
   })
 }
 
-const complexTask = '请写一份完整的北京上海对比报告，覆盖两市数据并生成最终报告。'
+const complexTask = 'Please write a complete Beijing vs. Shanghai comparison report, covering data for both cities and producing the final report.'
 
 test('M1 defaults: opt-in command mode, approval required, legacy auto alias', () => {
   const cfg = resolveConfig(undefined)
@@ -110,7 +110,7 @@ test('M1 approval gate: new plan waits; run is refused; approve starts execution
 
   const refused = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
   assert.equal(refused.state, 'awaiting-approval')
-  assert.match(refused.summary, /批准/)
+  assert.match(refused.summary, /approv/i)
   assert.equal(ctx.subagentRequests.length, 0)
 
   const approved = await service.control({ sessionId: 'session-root', planId: decision.plan.planId, agent, action: 'approve', decidedBy: 'command' })
@@ -127,12 +127,12 @@ test('M1 reject records feedback, pauses the plan, and can be re-approved', asyn
   const { service, agent } = setup(planPayload(), {})
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: complexTask, mode: 'force' })
   const planId = decision.plan.planId
-  const rejected = await service.control({ sessionId: 'session-root', planId, agent, action: 'reject', feedback: '范围不对', decidedBy: 'ui' })
+  const rejected = await service.control({ sessionId: 'session-root', planId, agent, action: 'reject', feedback: 'The scope is wrong', decidedBy: 'ui' })
   assert.equal(rejected.ok, true)
   assert.equal(rejected.state, 'paused')
   const afterReject = service.store.load(planId)
   assert.equal(afterReject.approval.state, 'rejected')
-  assert.equal(afterReject.approval.feedback, '范围不对')
+  assert.equal(afterReject.approval.feedback, 'The scope is wrong')
 
   const refused = await service.runPlanFor({ sessionId: 'session-root', planId, agent, mode: 'wait' })
   assert.equal(refused.state, 'paused')
@@ -207,9 +207,9 @@ test('M1 legacy plan without approval loads pre-approved', async () => {
 
 test('M1 /workplan command creates a gated plan and approve command marks it approved', async () => {
   const { service, agent } = setup(planPayload(), {})
-  const created = await service.command(agent, '请写一份完整报告')
+  const created = await service.command(agent, 'Please write a complete report')
   assert.equal(created.kind, 'success')
-  assert.match(created.text, /等待你批准/)
+  assert.match(created.text, /approv/i)
   const plan = service.store.load(service.currentPlanId('session-root'))
   assert.equal(plan.state, 'awaiting-approval')
 
@@ -223,7 +223,7 @@ test('M1 /workplan command creates a gated plan and approve command marks it app
 
 test('M1 askApproval uses the native card; non-interactive hosts stay parked', async () => {
   const good = setup(planPayload(), {}, {
-    ask: async () => ({ answers: [{ id: 'plan_approval', selected: ['批准'], custom: '' }] }),
+    ask: async () => ({ answers: [{ id: 'plan_approval', selected: ['Approve'], custom: '' }] }),
   })
   const decision = await good.service.planTask({ sessionId: 'session-root', agent: good.agent, task: complexTask, mode: 'force' })
   const approved = await good.service.askApproval({ sessionId: 'session-root', planId: decision.plan.planId, agent: good.agent })
@@ -255,10 +255,10 @@ test('M1 host wiring registers /workplan and rewrites the prompt', async () => {
   assert.ok(ctx.sections[0].text.includes('opt-in only'))
   assert.ok(ctx.sections[0].text.includes('awaiting-approval'))
   assert.equal(definition.name, 'workplan')
-  const result = await definition.handler({ agent, rawInput: '写一份报告' })
+  const result = await definition.handler({ agent, rawInput: 'Write a report' })
   assert.equal(result.kind, 'success')
   assert.ok(service.currentPlanId('session-root'))
   const status = await definition.handler({ agent, rawInput: 'status' })
   assert.equal(status.kind, 'success')
-  assert.match(status.text, /计划/)
+  assert.match(status.text, /plan/i)
 })

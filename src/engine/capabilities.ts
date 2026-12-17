@@ -1,4 +1,4 @@
-// 11.2.0 宿主能力探测：不假设宿主版本，有什么能力用什么，缺失时稳健回退。
+// 11.2.0 Host capability probing: never assume a host version; use whatever capabilities are available and degrade robustly when they are missing.
 
 import type { Agent, DshContext } from './host-types.js';
 
@@ -94,13 +94,13 @@ export function hostCapacity(
 
 export function capabilityNotes(caps: HostCapabilities): string[] {
   const notes: string[] = [];
-  if (!caps.subagents) notes.push('宿主没有 subagents 服务：无法派子代理，计划只能停在待执行');
-  if (!caps.capacity) notes.push('宿主没有 capacityOf：并发按配置/保守值计算');
-  if (!caps.outputSchema) notes.push('宿主不支持 outputSchema：子代理交卷回退为主动报到与文本证据协议');
-  if (!caps.userQuestions) notes.push('宿主没有提问服务：需要确认时计划停在 awaiting-confirm');
-  if (!caps.sandbox) notes.push('宿主没有 sandbox：靠工具裁剪与父级审计兜底');
-  if (!caps.workspaceChanges) notes.push('宿主没有 workspaceChanges：只读审计仅检查声明产物');
-  if (!caps.sessions) notes.push('宿主没有 sessions：子任务将退回字符估算统计用量');
+  if (!caps.subagents) notes.push('Host has no subagents service: subagents cannot be dispatched; plans can only wait at pending execution');
+  if (!caps.capacity) notes.push('Host has no capacityOf: concurrency uses configured/conservative values');
+  if (!caps.outputSchema) notes.push('Host does not support outputSchema: subagent completion falls back to active check-in and the text-evidence protocol');
+  if (!caps.userQuestions) notes.push('Host has no questions service: plans stop at awaiting-confirm when confirmation is required');
+  if (!caps.sandbox) notes.push('Host has no sandbox: tool restriction and parent-level auditing provide the fallback');
+  if (!caps.workspaceChanges) notes.push('Host has no workspaceChanges: read-only audits inspect only declared artifacts');
+  if (!caps.sessions) notes.push('Host has no sessions: subtasks fall back to character estimates for usage accounting');
   return notes;
 }
 

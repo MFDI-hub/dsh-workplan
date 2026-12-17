@@ -1,4 +1,4 @@
-// 11.3.0 持久化层：原子写入、统一真实进度（含归并）、旧档无损加载。
+// 11.3.0 persistence layer: atomic writes, unified real progress (including merges), lossless loading of old files.
 import {
   appendFileSync,
   existsSync,
@@ -48,7 +48,7 @@ function readJson<T>(path: string): T | null {
   }
 }
 
-/** 原子写：带单调递增序号避免同一毫秒并发写入临时文件冲突 */
+/** Atomic write: a monotonic sequence number avoids temp-file collisions from concurrent writes in the same millisecond */
 function atomicWrite(path: string, body: string): void {
   writeSeq = (writeSeq + 1) % 1_000_000;
   const temp = `${path}.tmp-${process.pid}-${Date.now()}-${writeSeq}`;
@@ -106,7 +106,7 @@ function normalizePlan(plan: Plan10): Plan10 {
   for (const node of plan.nodes as WorkNode[]) {
     node.steps = Array.isArray(node.steps) ? node.steps : [];
     node.effort = normalizeEffort(node.effort);
-    node.effortReason = typeof node.effortReason === 'string' && node.effortReason ? node.effortReason : '旧计划加载：按原状态继续';
+    node.effortReason = typeof node.effortReason === 'string' && node.effortReason ? node.effortReason : 'Legacy plan load: continue from the existing state';
     node.effortSource = node.effortSource ?? 'fallback';
     node.covers = Array.isArray(node.covers) ? node.covers : [];
     node.acceptance = Array.isArray(node.acceptance)
@@ -120,10 +120,10 @@ function normalizePlan(plan: Plan10): Plan10 {
     if (
       node.readOnly &&
       /([\\/]|\.[A-Za-z0-9]{1,8}$)/.test(node.deliverable.trim()) === false &&
-      /(文件存在|生成文件|写入文件|保存到|落盘|输出文件)/.test(`${node.deliverable} ${acceptanceText}`)
+      /(文件存在|生成文件|写入文件|保存到|落盘|输出文件|file exists|generate (?:a )?file|write (?:a )?file|save (?:it )?(?:to|in)|write to disk|output (?:a )?file)/.test(`${node.deliverable} ${acceptanceText}`)
     ) {
       node.readOnly = false;
-      node.effortReason = `${node.effortReason}；旧计划只读与文件验收冲突，加载时改为可写`;
+      node.effortReason = `${node.effortReason}; the legacy plan's read-only flag conflicts with file acceptance, so it is switched to writable on load`;
     }
   }
   const approval = plan.approval;

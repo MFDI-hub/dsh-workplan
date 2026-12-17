@@ -1,5 +1,5 @@
 {
-  "$comment": "T5 消息接口 v1 冻结契约夹具。唯一权威：_t5_channel_20261112/00-contract-v1.md（冻结人 agent-10）。7 种 kind 各 1 条合法样例 + 6 条非法样例；expect 标注预期校验结果。不得私改语义；变更须 T5 负责人重新冻结。",
+  "$comment": "T5 message interface v1 frozen contract fixture. Single source of truth: _t5_channel_20261112/00-contract-v1.md (frozen by agent-10). 7 kinds with 1 valid sample each + 6 invalid samples; expect marks the expected validation result. Do not change semantics on your own; changes must be re-frozen by the T5 owner.",
   "contractVersion": 1,
   "cases": [
     {
@@ -20,9 +20,9 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "T5 任务下发：实现负责人与下属双向沟通通道，接口契约以 00-contract-v1.md 为唯一权威。",
+        "body": "T5 task dispatch: implement the two-way communication channel between the lead and members; the interface contract in 00-contract-v1.md is the single source of truth.",
         "data": {
-          "task": "实现双向沟通通道并冻结接口契约"
+          "task": "Implement the two-way communication channel and freeze the interface contract"
         },
         "delivery": {
           "status": "sent",
@@ -50,7 +50,7 @@
           "role": "member",
           "member": "contract-member"
         },
-        "body": "前序产物缺失已收悉：改按已冻结契约 v1 产出文档+夹具+测试，模块落地前测试可后跑。",
+        "body": "Missing prior artifacts acknowledged: switch to producing docs + fixtures + tests against the frozen contract v1; tests can follow after the module lands.",
         "data": {
           "inReplyTo": "msg-mwdk2740-c3d4e5"
         },
@@ -80,14 +80,14 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "请示：channel-expert 补丁与 journal-member 留痕模块未在盘上找到，冻结基线如何确立？",
+        "body": "Question: the channel-expert patch and the journal-member audit-trail module were not found on disk; how should the frozen baseline be established?",
         "data": {
           "options": [
-            "等待前序产物落盘后续跑",
-            "提供产物路径/提交号供复核"
+            "Wait for the prior artifacts to land, then continue",
+            "Provide the artifact path/commit ID for review"
           ],
           "needs": [
-            "channel-expert 提供双向通道补丁落盘路径"
+            "channel-expert provides the on-disk path for the two-way channel patch"
           ]
         },
         "delivery": {
@@ -116,10 +116,10 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "开工预告：预计 6 分钟完成单一产物（仅供参考、非承诺）。",
+        "body": "Heads-up: one single artifact is expected in about 6 minutes (for reference only, not a commitment).",
         "data": {
           "declaredMinutes": 6,
-          "reason": "单一产物：冻结文档+契约夹具+契约测试"
+          "reason": "Single artifact: frozen doc + contract fixture + contract test"
         },
         "delivery": {
           "status": "sent",
@@ -147,7 +147,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "留痕模块完成：src/dept-journal.ts 落地，导出与契约逐项一致。",
+        "body": "Audit-trail module done: src/dept-journal.ts has landed, and its exports match the contract item by item.",
         "data": {
           "status": "done",
           "acceptanceCount": 3,
@@ -181,7 +181,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "跨部门需求：请 channel-expert 告知路由接线完成时点，以便对齐留痕写入顺序。",
+        "body": "Cross-department need: please have channel-expert report when routing is wired, so the audit-trail write order can be aligned.",
         "delivery": {
           "status": "sent",
           "messageId": "msg-mwdk2740-f6a7b8",
@@ -208,7 +208,7 @@
           "role": "expert",
           "member": "channel-expert"
         },
-        "body": "回执：estimate 已观察。本条示例投递失败仍须留痕（D6：不静默丢弃）。",
+        "body": "Receipt: estimate observed. This example's delivery failed but must still be recorded (D6: never drop silently).",
         "data": {
           "forMessageId": "msg-mwdk2740-d4e5f6",
           "observedAt": 1794488460000
@@ -216,14 +216,14 @@
         "delivery": {
           "status": "failed",
           "code": "DELIVERY_FAILED",
-          "error": "示例：subagent 服务暂时不可用，失败投递仍留痕"
+          "error": "Example: the subagent service is temporarily unavailable; failed delivery is still recorded"
         }
       }
     },
     {
       "name": "fail-unknown-kind",
       "expect": "fail",
-      "why": "kind=notice 不在冻结 7 种集合内（fail-closed）",
+      "why": "kind=notice is not in the frozen set of 7 (fail-closed)",
       "message": {
         "v": 1,
         "ts": 1794488400000,
@@ -239,7 +239,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "未知 kind 必须被拒绝。",
+        "body": "An unknown kind must be rejected.",
         "delivery": {
           "status": "sent",
           "messageId": "msg-mwdk2740-b8c9d0",
@@ -250,7 +250,7 @@
     {
       "name": "fail-missing-body",
       "expect": "fail",
-      "why": "缺必填字段 body",
+      "why": "Missing required field body",
       "message": {
         "v": 1,
         "ts": 1794488400000,
@@ -277,7 +277,7 @@
     {
       "name": "fail-invalid-ts-string",
       "expect": "fail",
-      "why": "ts 必须是 number（epoch ms，>0 且 ≤8.64e15），字符串非法",
+      "why": "ts must be a number (epoch ms, >0 and ≤8.64e15); a string is invalid",
       "message": {
         "v": 1,
         "ts": "1794488400000",
@@ -294,7 +294,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "ts 类型非法必须被拒绝。",
+        "body": "A non-numeric ts must be rejected.",
         "delivery": {
           "status": "sent",
           "messageId": "msg-mwdk2740-d0e1f2",
@@ -305,7 +305,7 @@
     {
       "name": "fail-invalid-role",
       "expect": "fail",
-      "why": "role=leader 不在冻结 4 种集合内",
+      "why": "role=leader is not in the frozen set of 4",
       "message": {
         "v": 1,
         "ts": 1794488400000,
@@ -322,7 +322,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "非法 role 必须被拒绝。",
+        "body": "Invalid role must be rejected.",
         "data": {
           "declaredMinutes": 6
         },
@@ -336,7 +336,7 @@
     {
       "name": "fail-wrong-version",
       "expect": "fail",
-      "why": "v 必须为字面量 1，版本漂移必须被拒绝",
+      "why": "v must be the literal 1; version drift must be rejected",
       "message": {
         "v": 2,
         "ts": 1794488400000,
@@ -353,7 +353,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "版本漂移必须被拒绝。",
+        "body": "Version drift must be rejected.",
         "data": {
           "status": "done"
         },
@@ -367,7 +367,7 @@
     {
       "name": "fail-expert-endpoint-missing-member",
       "expect": "fail",
-      "why": "expert/member 端点必填 member 名",
+      "why": "expert/member endpoints require the member name",
       "message": {
         "v": 1,
         "ts": 1794488400000,
@@ -383,7 +383,7 @@
           "sessionId": "sess-head-t5",
           "role": "head"
         },
-        "body": "expert 端点缺 member 名必须被拒绝。",
+        "body": "An expert endpoint without a member name must be rejected.",
         "data": {
           "declaredMinutes": 6
         },

@@ -1,4 +1,4 @@
-// 11.2.0 模型适配层：流式调用、429 拥堵识别与指数退避、真实用量累加、KV Cache 友好的提示词组织。
+// 11.2.0 model adapter layer: streaming calls, 429 congestion detection with exponential backoff, real usage accumulation, and KV Cache-friendly prompt organization.
 import type { Agent, DshContext, LlmChunk, LlmStreamOptions, ModelSelection } from './host-types.js';
 
 export interface ModelUsage {
@@ -125,9 +125,9 @@ function foldChunk(state: AttemptState, chunk: LlmChunk): void {
   if (record.type === 'finish') {
     const reason = record.reason as { kind?: unknown; failure?: { message?: unknown } } | undefined;
     if (reason?.kind === 'max-tokens') state.maxedOut = true;
-    else if (reason?.kind === 'aborted') state.failure = '模型调用被中止';
+    else if (reason?.kind === 'aborted') state.failure = 'Model call aborted';
     else if (reason?.kind === 'error') {
-      state.failure = typeof reason.failure?.message === 'string' ? reason.failure.message : '模型错误';
+      state.failure = typeof reason.failure?.message === 'string' ? reason.failure.message : 'Model error';
     }
   }
 }
@@ -155,14 +155,14 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 export async function callModel10(options: CallModelOptions): Promise<CallModelResult> {
   const selection = options.selection;
   if (!selection || !selection.provider || !selection.model) {
-    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'error', error: '当前会话没有可用的模型选择' };
+    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'error', error: 'No model selection is available in the current session' };
   }
   if (options.signal?.aborted) {
-    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'aborted', error: '调用前已被取消' };
+    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'aborted', error: 'Cancelled before the call' };
   }
   const llm = options.ctx.llm;
   if (!llm || typeof llm.stream !== 'function') {
-    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'error', error: '宿主没有提供 llm 服务' };
+    return { ok: false, text: '', usage: emptyUsage(), requests: 0, stopReason: 'error', error: 'The host does not provide an llm service' };
   }
 
   const totalUsage = emptyUsage();
@@ -174,7 +174,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
 
   for (;;) {
     if (options.signal?.aborted) {
-      return { ok: false, text: '', usage: totalUsage, requests, stopReason: 'aborted', error: '模型调用被取消' };
+      return { ok: false, text: '', usage: totalUsage, requests, stopReason: 'aborted', error: 'Model call cancelled' };
     }
 
     const controller = new AbortController();
@@ -216,7 +216,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
     accumulateUsage(totalUsage, attempt.usage);
 
     if (options.signal?.aborted) {
-      return { ok: false, text: attempt.text, usage: totalUsage, requests, stopReason: 'aborted', error: '模型调用被取消' };
+      return { ok: false, text: attempt.text, usage: totalUsage, requests, stopReason: 'aborted', error: 'Model call cancelled' };
     }
     if (timedOut) {
       if (retries < BUDGET.retries) {
@@ -226,7 +226,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
         await pause(BUDGET.retryWaitMs, options.signal);
         continue;
       }
-      return { ok: false, text: attempt.text, usage: totalUsage, requests, stopReason: 'error', error: `模型调用超时（${options.purpose}）` };
+      return { ok: false, text: attempt.text, usage: totalUsage, requests, stopReason: 'error', error: `Model call timed out (${options.purpose})` };
     }
     const errMsg = thrown ?? attempt.failure;
     if (errMsg) {
@@ -256,7 +256,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
         await pause(400, options.signal);
         continue;
       }
-      return { ok: false, text: '', usage: totalUsage, requests, stopReason: 'error', error: '模型没有返回正文' };
+      return { ok: false, text: '', usage: totalUsage, requests, stopReason: 'error', error: 'The model returned no content' };
     }
     if (attempt.maxedOut && options.expectJson) {
       if (maxTokens < BUDGET.tokensCeiling) {
@@ -270,7 +270,7 @@ export async function callModel10(options: CallModelOptions): Promise<CallModelR
         usage: totalUsage,
         requests,
         stopReason: 'max-tokens',
-        error: 'JSON 输出被截断且额度已到上限',
+        error: 'JSON output was truncated and the token budget is already at its ceiling',
       };
     }
     return {

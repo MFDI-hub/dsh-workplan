@@ -1,8 +1,11 @@
-// 11.3.0 层级真实用量账本（双轨弹性预算模型）：
-//   1) 四口袋原始数字如实累加（input/output/cacheRead/cacheWrite/estimated）；
-//   2) 计费预算权重：cacheReadTokens 按 0.02x 计费（真实反映前缀 KV-Cache 极低边际成本），奖励热上下文复现；
-//   3) 0-Token 本地确定性归并预估恒为 0，绝不被预算拦截；并提供推荐安全额度计算；
-//   4) 派活前占额、跑完释放预留并入账，预算不足只暂停不偷工减料。
+// 11.3.0 Hierarchical real-usage ledger (dual-rail elastic budget model):
+//   1) Accumulate the four raw pockets faithfully (input/output/cacheRead/cacheWrite/estimated);
+//   2) Billing budget weight: cacheReadTokens are billed at 0.02x (faithfully reflecting the very low
+//      marginal cost of prefix KV-Cache), rewarding reuse of a hot context;
+//   3) 0-token local deterministic merge estimates stay at 0 and are never blocked by the budget;
+//      recommended safe budget computation is also provided;
+//   4) Reserve budget before dispatch, release the reservation on completion and record actuals;
+//      when the budget is insufficient, pause only and never cut corners.
 
 import type { NodeBudget, Plan10, PlanUsage, UsageDelta, WorkNode } from './types.js';
 import { numOf } from './types.js';
@@ -36,7 +39,7 @@ const MIN_ESTIMATE = 800;
 const MAX_ESTIMATE = 20_000;
 const CHARS_PER_TOKEN = 2;
 const ACCEPTANCE_COST = 120;
-/** 11.3.0：前缀 KV-Cache 重复读取按 0.02x 计入预算，保留真实四口袋记录 */
+/** 11.3.0: repeated reads from the prefix KV-Cache are billed at 0.02x in the budget while the real four-pocket record is kept */
 export const CACHE_READ_WEIGHT = 0.02;
 
 function charCount(value: unknown): number {
@@ -53,7 +56,7 @@ function briefChars(node: WorkNode): number {
 }
 
 export function estimateNodeTokens(node: WorkNode): number {
-  // 确定性本地归并节点零大模型消耗，预估固定为 0
+  // Deterministic local merge nodes consume no LLM tokens, so the estimate is fixed at 0
   if (node.kind === 'merge') return 0;
   const briefTokens = Math.ceil(briefChars(node) / CHARS_PER_TOKEN);
   const acceptanceCost = node.acceptance.length * ACCEPTANCE_COST;
@@ -119,7 +122,7 @@ export function billed(usage: PlanUsage): number {
   );
 }
 
-/** 根据当前已用+预留，计算安全的推荐预算总额（按 5 万向上取整） */
+/** Compute a safe recommended total budget from current used + reserved (rounded up to the nearest 50k) */
 export function recommendedBudgetFor(plan: Plan10, extraHeadroom = 200_000): number {
   const reserve = Math.max(0, Math.floor(plan.budget.reserveTokens));
   const used = billed(plan.usage);

@@ -1,4 +1,4 @@
-// 11.1 CSV 归并：多个车道的 CSV 只保留一行表头，数据行合并。
+// 11.1 CSV merge: CSVs from multiple lanes keep only one header row; data rows are merged.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs'
@@ -12,8 +12,8 @@ function node(overrides = {}) {
     id: 'M1',
     kind: 'merge',
     parentId: 'P1',
-    title: '归并',
-    goal: '合并 CSV',
+    title: 'Merge',
+    goal: 'Merge CSV',
     inputs: ['L1.1', 'L1.2'],
     deliverable: 'out/all.csv',
     acceptance: [],
@@ -49,11 +49,11 @@ function report(path, bytes) {
   return { status: 'done', summary: '', checks: [], artifacts: [{ path, bytes, sha256: null }], commands: [], openQuestions: [], question: null, options: [] }
 }
 
-test('CSV 归并：只保留一行表头，数据行按车道顺序合并', () => {
+test('CSV merge: keep only one header row and merge data rows in lane order', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-csv-'))
   mkdirSync(join(cwd, 'out'), { recursive: true })
-  writeFileSync(join(cwd, 'out/a.csv'), 'date,city\n2026-12-01,北京\n')
-  writeFileSync(join(cwd, 'out/b.csv'), 'date,city\n2026-12-01,上海\n')
+  writeFileSync(join(cwd, 'out/a.csv'), 'date,city\n2026-12-01,Beijing\n')
+  writeFileSync(join(cwd, 'out/b.csv'), 'date,city\n2026-12-01,Shanghai\n')
   const lanes = [lane('L1.1', 'out/a.csv'), lane('L1.2', 'out/b.csv')]
   const reports = [
     report('out/a.csv', statSync(join(cwd, 'out/a.csv')).size),
@@ -67,15 +67,15 @@ test('CSV 归并：只保留一行表头，数据行按车道顺序合并', () =
   assert.equal(written.ok, true)
   const body = readFileSync(join(cwd, 'out/all.csv'), 'utf8')
   assert.equal(body.match(/date,city/g)?.length, 1)
-  assert.match(body, /北京/)
-  assert.match(body, /上海/)
+  assert.match(body, /Beijing/)
+  assert.match(body, /Shanghai/)
 })
 
-test('CSV 归并：列头不一致时报缺口，不硬拼坏表', () => {
+test('CSV merge: when column headers differ, report a gap and do not force a broken table', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp11-csv2-'))
   mkdirSync(join(cwd, 'out'), { recursive: true })
-  writeFileSync(join(cwd, 'out/a.csv'), 'date,city\n2026-12-01,北京\n')
-  writeFileSync(join(cwd, 'out/b.csv'), 'date,region\n2026-12-01,上海\n')
+  writeFileSync(join(cwd, 'out/a.csv'), 'date,city\n2026-12-01,Beijing\n')
+  writeFileSync(join(cwd, 'out/b.csv'), 'date,region\n2026-12-01,Shanghai\n')
   const lanes = [lane('L1.1', 'out/a.csv'), lane('L1.2', 'out/b.csv')]
   const reports = [
     report('out/a.csv', statSync(join(cwd, 'out/a.csv')).size),
@@ -86,5 +86,5 @@ test('CSV 归并：列头不一致时报缺口，不硬拼坏表', () => {
   const decision = planAssemble(analysis, 'csv')
   const written = writeAssembled(analysis, mergeNode, cwd, decision.mode, decision.reason)
   assert.equal(written.ok, false)
-  assert.match(written.gaps.join('；'), /列头/)
+  assert.match(written.gaps.join('; '), /header/i)
 })

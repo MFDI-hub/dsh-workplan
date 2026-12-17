@@ -1,34 +1,34 @@
-// 11.5.0 核心契约：严格收尾（429 原地热唤醒 / 严防崩溃跳过）→ 终端车道装配防重 → 精化语义合并 → 严格验真对账。
+// 11.5.0 core contract: strict wrap-up (429 in-place hot wake / guard against crash-induced skips) → terminal-lane assembly anti-duplication → refined semantic merge → strict verification and reconciliation.
 //
-// 11.5.0 架构原则：
-//   1) 所有核心类型集中在此文件，保证上下层依赖严格单向无环；
-//   2) schemaVersion 维持 11，确保旧计划与现有网页看板完全兼容；
-//   3) 失败分类明确区分“限流/网络拥堵（不升档、不扣返修、原地热唤醒）”与“质量缺口”及“致命不可恢复故障”；
-//   4) 数据流自动拓扑 + 隔离沙盒 + 终端车道装配 + 精化事实融合 + 信息守恒审稿 + 严格单调对账；
-//   5) 原生对接 DSH 0.3.0-rc.1 tools.guard、sendMessage 热续跑与生命周期对账。
+// 11.5.0 architecture principles:
+//   1) All core types are centralized in this file, guaranteeing strictly one-way, acyclic dependencies between layers;
+//   2) schemaVersion stays at 11, keeping legacy plans fully compatible with the existing web dashboard;
+//   3) Failure classification cleanly separates "rate limiting / network congestion (no escalation, no repair charge, in-place hot wake)" from "quality gaps" and "fatal unrecoverable failures";
+//   4) Automatic data-flow topology + isolated sandbox + terminal-lane assembly + refined fact fusion + information-conservation review + strict monotonic reconciliation;
+//   5) Native integration with DSH 0.3.0-rc.1 tools.guard, sendMessage hot resume, and lifecycle reconciliation.
 
-/** schema 版本号；11.5.0 沿用 11，兼容现有看板与旧档 */
+/** Schema version; 11.5.0 keeps 11 for compatibility with the existing dashboard and legacy plans */
 export const SCHEMA_VERSION = 11 as const;
 
-/** 引擎版本：写进计划，标识本次规划与执行所用的引擎版本 */
+/** Engine version: written into the plan to identify the engine version used for planning and execution */
 export const ENGINE_VERSION = '11.5.0' as const;
 
-/** 节点类型：顶层工作包 / 并行车道 / 确定性归并 */
+/** Node kind: top-level work package / parallel lane / deterministic merge */
 export type NodeKind = 'package' | 'lane' | 'merge';
 
-/** 工作量：影响预算估算，不压低模型选出的推理等级 */
+/** Workload: affects budget estimates; does not lower the reasoning effort level chosen by the model */
 export type Workload = 'small' | 'medium' | 'large';
 
-/** 任务类型：估算基线按它取 */
+/** Task kind: the baseline estimate is selected from this */
 export type TaskKind = 'code' | 'data' | 'doc' | 'analysis' | 'mixed';
 
-/** 五档推理语义刻度 */
+/** Five-level reasoning effort scale */
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-/** 档位来源 */
+/** Effort level source */
 export type EffortSource = 'model' | 'floor' | 'escalated' | 'fallback';
 
-/** 计划状态 */
+/** Plan state */
 export type PlanState =
   | 'draft'
   | 'awaiting-confirm'
@@ -49,7 +49,7 @@ export interface PlanApproval {
   feedback: string | null;
 }
 
-/** 节点状态 */
+/** Node state */
 export type NodeState =
   | 'pending'
   | 'ready'
@@ -65,21 +65,21 @@ export type NodeState =
 export type CheckResult = 'pass' | 'fail' | 'unverified';
 export type ReportStatus = 'done' | 'blocked' | 'partial';
 
-/** 失败类别：彻底分离线路拥堵与内容质量缺口 */
+/** Failure category: fully separates line congestion from content-quality gaps */
 export type FailureKind = 'rate_limit' | 'transient' | 'quality_gap' | 'fatal';
 
-/** 最小能力白名单标签（DSH 0.3.0-rc.1 tools.restrict({ allow }) 驱动） */
+/** Minimal capability allowlist tags (driven by DSH 0.3.0-rc.1 tools.restrict({ allow })) */
 export type CapabilityTag = 'read' | 'write' | 'shell' | 'web';
 
-/** DSH 0.3.0-rc.1 原生上下文压力快照（来自 ctx.tokenMeter.contextPressure） */
+/** DSH 0.3.0-rc.1 native context pressure snapshot (from ctx.tokenMeter.contextPressure) */
 export interface ContextPressureSnapshot {
   pressureTokens: number;
   contextWindow: number;
-  /** pressureTokens / contextWindow，区间 [0, 1+] */
+  /** pressureTokens / contextWindow, in the range [0, 1+] */
   ratio: number;
 }
 
-/** 四象限自适应诊断返修路由决策类型 */
+/** Decision types for the four-quadrant adaptive diagnostic repair router */
 export type RepairRoute =
   | 'congestion_backoff'
   | 'capability_grant'
@@ -88,7 +88,7 @@ export type RepairRoute =
   | 'escalate_budget'
   | 'stop';
 
-/* ───────────────────────── 需求与验收 ───────────────────────── */
+/* ───────────────────────── Requirements and acceptance ───────────────────────── */
 
 export interface Requirement {
   id: string;
@@ -158,7 +158,7 @@ export interface Failure {
   kind?: FailureKind;
 }
 
-/* ───────────────────────── 主动报到交卷协议 ───────────────────────── */
+/* ───────────────────────── Proactive report-in and submit protocol ───────────────────────── */
 
 export type ReportAction = 'done' | 'progress' | 'blocked' | 'escalate';
 
@@ -183,7 +183,7 @@ export interface ReportHandshakeResult {
   note: string;
 }
 
-/* ───────────────────────── 规划草稿（供 planner 与 plan 共用） ───────────────────────── */
+/* ───────────────────────── Planning draft (shared by planner and plan) ───────────────────────── */
 
 export interface TaskDraft {
   title: string;
@@ -201,7 +201,7 @@ export interface TaskDraft {
   covers: string[];
   steps: string[];
   dependsOnLanes: number[];
-  /** 可选能力标签（缺失时按 taskKind / readOnly / goal 自动推导最小白名单） */
+  /** Optional capability tags (when omitted, the minimal allowlist is inferred from taskKind / readOnly / goal) */
   capabilities?: CapabilityTag[];
 }
 
@@ -213,7 +213,7 @@ export interface PackageDraft extends TaskDraft {
   lanes: LaneDraft[];
 }
 
-/* ───────────────────────── 预算与真实用量账本 ───────────────────────── */
+/* ───────────────────────── Budget and actual usage ledger ───────────────────────── */
 
 export interface UsageDelta {
   requests: number;
@@ -233,7 +233,7 @@ export interface NodeBudget {
   requests: number;
   cacheRead: number;
   cacheWrite: number;
-  /** 实测未缓存输入与输出（便于精细核对，不改变看板兼容字段） */
+  /** Measured uncached input and output (for precise reconciliation; does not change dashboard-compatible fields) */
   realInputTokens?: number;
   realOutputTokens?: number;
 }
@@ -254,7 +254,7 @@ export interface PlanUsage {
   estimatedTokens: number;
 }
 
-/* ───────────────────────── 图节点与执行契约 ───────────────────────── */
+/* ───────────────────────── Graph nodes and execution contract ───────────────────────── */
 
 export interface CoverageRow {
   acceptanceId: string;
@@ -268,7 +268,7 @@ export interface AssembleSpec {
   separator?: string;
 }
 
-/** 11.4.0 信息守恒指纹卡：0 Token 从硬盘产物提取结构、日期与核心指标，防止下游/终稿遗漏上游成果 */
+/** 11.4.0 information-conservation fingerprint card: extracts structure, dates, and key metrics from on-disk artifacts at 0 tokens, preventing downstream or final outputs from dropping upstream results */
 export interface ArtifactManifest {
   nodeId: string;
   nodeTitle: string;
@@ -319,9 +319,9 @@ export interface WorkNode {
   workspaceWrites?: string[];
   assemble?: AssembleSpec;
   constants?: Record<string, string>;
-  /** 最小能力白名单标签（支持干活中途通过 escalate 安全申领） */
+  /** Minimal capability allowlist tags (can be safely requested mid-task via escalate) */
   capabilities?: CapabilityTag[];
-  /** 11.4.0 节点完成时 0 Token 提取的产物信息守恒指纹 */
+  /** 11.4.0 information-conservation fingerprint of artifacts extracted at 0 tokens when the node completes */
   manifest?: ArtifactManifest;
 }
 
@@ -343,7 +343,7 @@ export interface DecisionLogEntry {
 export interface ClarificationQuestion {
   id: string;
   question: string;
-  /** 一句大白话说明：为什么这道题的答案会实质改变最终成果（展示在 DSH 原生问答卡 detail 字段） */
+  /** One plain-language sentence explaining why the answer to this question materially changes the final outcome (shown in the DSH native Q&A card's detail field) */
   whyMatters?: string;
   options: string[];
   default: string;
@@ -387,13 +387,13 @@ export interface Plan10 {
   pendingQuestions: string[];
   requirements: Requirement[];
   clarification?: ClarificationQuestion[];
-  /** 阶段一产出的深度理解摘要（供阶段二蓝图拆解与深度理解确认卡复用） */
+  /** Deep-understanding summary produced in phase one (reused by the phase-two blueprint breakdown and the deep-understanding confirmation card) */
   deepUnderstanding?: string;
-  /** 阶段一零 token 轻量工作目录侦察摘要 */
+  /** Phase-one zero-token lightweight workspace reconnaissance summary */
   workspaceRecon?: string;
-  /** 已完成的澄清轮数（最多允许在用户引入新分叉时追加 1 轮极简确认） */
+  /** Completed clarification rounds (at most 1 additional minimal confirmation round is allowed when the user introduces a new fork) */
   clarificationRound?: number;
-  /** 惰性蓝图标记：等待用户答复期间尚未生成终稿施工蓝图，答完后一次性生成（省掉第一版作废蓝图 token） */
+  /** Lazy blueprint flag: the final construction blueprint is not generated while waiting for the user's answer; it is generated once the answer arrives (saving the tokens of a discarded first blueprint) */
   blueprintPending?: boolean;
   assumptions?: string[];
   answers?: PlanAnswer[];
@@ -402,19 +402,19 @@ export interface Plan10 {
   decisions: DecisionLogEntry[];
   qualityMode: 'quality' | 'balanced' | 'economy';
   economyMode: boolean;
-  /** 11.3.0：通过 DSH tools/result 记录到主对话已正式交付或落盘的路径（用于自动对账结项） */
+  /** 11.3.0: paths that the main conversation has formally delivered or written to disk, recorded via DSH tools/result (used for automatic reconciliation and closing) */
   presentedDeliverables?: string[];
-  /** 11.5.0：仅记录主对话通过写/改文件工具（非仅 present 展示）真实修改并落盘的路径，用作失败后严格对账依据 */
+  /** 11.5.0: records only paths the main conversation actually modified and wrote to disk through write/edit file tools (not merely displayed via present), used as the basis for strict reconciliation after a failure */
   hostWrittenDeliverables?: string[];
-  /** 11.3.0：当主对话直接补齐交付且回合结束自动对账完成时为 true */
+  /** 11.3.0: true when the main conversation directly completes the delivery and automatic reconciliation finishes at the end of the turn */
   reconciledByHost?: boolean;
-  /** 11.3.0：停滞计划被手动或批量归档收走的时间戳 */
+  /** 11.3.0: timestamp when a stalled plan was taken away by manual or batch archiving */
   archivedAt?: number | null;
-  /** 11.4.0：用户明确要求“完全从零开始、不参考旧文件”，开启隔离沙盒与单调防偷看门禁 */
+  /** 11.4.0: the user explicitly requests "completely from scratch, without referencing old files"; enables the isolated sandbox and the monotonic anti-peeking gate */
   freshStart?: boolean;
-  /** 11.4.0：本轮中间产物专属隔离目录（如 .workplan-runs/<planId>） */
+  /** 11.4.0: dedicated isolation directory for this round's intermediate artifacts (e.g. .workplan-runs/<planId>) */
   runDir?: string;
-  /** 11.4.0：任务原文中用户显式点名允许读取的工作区相对路径白名单 */
+  /** 11.4.0: allowlist of workspace-relative paths the user explicitly named as readable in the original task text */
   userReferencedPaths?: string[];
   /** M1: human approval gate for a new plan (legacy plans load pre-approved). */
   approval?: PlanApproval;
@@ -426,7 +426,7 @@ export interface Plan10 {
   revision?: number;
 }
 
-/* ───────────────────────── 运行期抽象接口 ───────────────────────── */
+/* ───────────────────────── Runtime abstraction interfaces ───────────────────────── */
 
 export interface ExecutorResult {
   report: NodeReport;
@@ -436,17 +436,17 @@ export interface ExecutorResult {
   failureKind?: FailureKind;
   stopReason?: string;
   writes?: string[];
-  /** DSH 0.3.0-rc.1 tokenMeter 实测上下文拥挤度 */
+  /** DSH 0.3.0-rc.1 tokenMeter measured context congestion */
   pressure?: ContextPressureSnapshot;
-  /** 子任务通过 escalate 申领的额外能力标签 */
+  /** Additional capability tags requested by the subtask via escalate */
   capabilityRequest?: CapabilityTag[];
-  /** 子代理是否仍在线可热续跑（DSH 0.3.0-rc.1 continuable） */
+  /** Whether the subagent is still online and can be hot-resumed (DSH 0.3.0-rc.1 continuable) */
   canContinue?: boolean;
 }
 
 export interface NodeExecutor {
   run(node: WorkNode, brief: string, signal?: AbortSignal): Promise<ExecutorResult>;
-  /** DSH 0.3.0-rc.1 原生热续跑：保留子代理上下文与 KV Cache，原地升档补改 */
+  /** DSH 0.3.0-rc.1 native hot resume: keeps the subagent context and KV cache, escalating in place to patch */
   continueChild?(
     childId: string,
     node: WorkNode,
@@ -454,7 +454,7 @@ export interface NodeExecutor {
     nextEffort?: EffortLevel,
     signal?: AbortSignal,
   ): Promise<ExecutorResult>;
-  /** 显式释放暂留的可延续子代理句柄 */
+  /** Explicitly release the retained continuable subagent handle */
   disposeChild?(childId: string): Promise<void>;
 }
 
@@ -501,9 +501,9 @@ export interface RunSummary10 {
   deliverables?: DeliverableSummary[];
 }
 
-/* ───────────────────────── 默认值与上限 ───────────────────────── */
+/* ───────────────────────── Defaults and limits ───────────────────────── */
 
-/** 真实用量统计下（含子代理全步数），默认总计费预算给足 60 万，预留 3 万 */
+/** Under real usage accounting (including all subagent steps), the default total billing budget is a full 600k, with 30k reserved */
 export const DEFAULT_BUDGET: Readonly<PlanBudget> = {
   maxNodes: 48,
   maxRequests: 120,
@@ -520,7 +520,7 @@ export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', '
 export const TASK_KINDS: readonly TaskKind[] = ['code', 'data', 'doc', 'analysis', 'mixed'];
 export const WORKLOADS: readonly Workload[] = ['small', 'medium', 'large'];
 
-/* ───────────────────────── 宽容解析工具 ───────────────────────── */
+/* ───────────────────────── Lenient parsing utilities ───────────────────────── */
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

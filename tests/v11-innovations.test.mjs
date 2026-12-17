@@ -1,4 +1,4 @@
-// 11.2.0 六大核心创新专项验证测试
+// 11.2.0 targeted verification tests for the six core innovations
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
@@ -21,11 +21,11 @@ function makeNode(overrides = {}) {
     id: 'P1',
     kind: 'package',
     parentId: null,
-    title: '任务',
-    goal: '目标',
+    title: 'Task',
+    goal: 'Goal',
     inputs: [],
     deliverable: 'out/result.md',
-    acceptance: [{ id: 'A1', text: '存在', check: { kind: 'file', path: 'out/result.md', minBytes: 5 } }],
+    acceptance: [{ id: 'A1', text: 'Exists', check: { kind: 'file', path: 'out/result.md', minBytes: 5 } }],
     quality: [],
     dependsOn: [],
     readOnly: false,
@@ -49,30 +49,30 @@ function makeNode(overrides = {}) {
   }
 }
 
-test('创新 1：下属主动调用 dsh_workplan_report 交卷 + 当场机检 + 原地热返修闭环', async () => {
+test('Innovation 1: Subagents proactively call dsh_workplan_report to submit + on-the-spot machine verification + in-place hot repair loop', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-report-'))
   const planJson = JSON.stringify({
-    intent: '写含关键字报告',
-    requirements: [{ id: 'R1', text: '包含关键结论' }],
+    intent: 'Write a report containing keywords',
+    requirements: [{ id: 'R1', text: 'Include the key conclusion' }],
     packages: [
       {
-        title: '写报告',
-        goal: '写报告并包含关键结论',
+        title: 'Write the report',
+        goal: 'Write a report that includes the key conclusion',
         deliverable: 'out/report.md',
         readOnly: false,
         taskKind: 'doc',
         workload: 'small',
         difficulty: 2,
         effort: 'low',
-        effortWhy: '简单写作',
+        effortWhy: 'Simple writing',
         covers: ['R1'],
         inputs: [],
         acceptance: [
-          { text: '报告存在', check: { kind: 'file', path: 'out/report.md', minBytes: 5 } },
-          { text: '含核心结论', check: { kind: 'contains', path: 'out/report.md', text: '核心结论' } },
+          { text: 'Report exists', check: { kind: 'file', path: 'out/report.md', minBytes: 5 } },
+          { text: 'Includes the core conclusion', check: { kind: 'contains', path: 'out/report.md', text: 'core conclusion' } },
         ],
         quality: [],
-        steps: ['写入'],
+        steps: ['Write'],
         dependsOn: [],
         lanes: [],
       },
@@ -90,34 +90,34 @@ test('创新 1：下属主动调用 dsh_workplan_report 交卷 + 当场机检 + 
       const targetPath = join(cwd, 'out/report.md')
       mkdirSync(dirname(targetPath), { recursive: true })
 
-      // 第一次交卷：故意漏写“核心结论”，验证工具当场退回缺口（不重启）
-      writeFileSync(targetPath, '初稿内容，但漏了关键词。')
+      // First submission: deliberately omit the "core conclusion" to verify the tool rejects the gap on the spot (without restarting)
+      writeFileSync(targetPath, 'Draft content, but the keyword is missing.')
       firstCall = await reportTool.execute(
         {
           action: 'done',
           nonce,
-          summary: '初稿',
-          checks: [{ id: 'A1', result: 'pass', evidence: '已写' }],
+          summary: 'Draft',
+          checks: [{ id: 'A1', result: 'pass', evidence: 'Written' }],
           artifacts: [{ path: 'out/report.md', bytes: statSync(targetPath).size }],
         },
         { agent: childAgent },
       )
 
-      // 原地热返修：直接补齐缺口，再次调用 dsh_workplan_report
-      writeFileSync(targetPath, '完整内容：包含核心结论。')
+      // In-place hot repair: fill the gap directly, then call dsh_workplan_report again
+      writeFileSync(targetPath, 'Complete content: includes the core conclusion.')
       secondCall = await reportTool.execute(
         {
           action: 'done',
           nonce,
-          summary: '已补齐核心结论',
-          checks: [{ id: 'A1', result: 'pass', evidence: '已写' }],
+          summary: 'Core conclusion added',
+          checks: [{ id: 'A1', result: 'pass', evidence: 'Written' }],
           artifacts: [{ path: 'out/report.md', bytes: statSync(targetPath).size }],
         },
         { agent: childAgent },
       )
 
-      // 结束语不再需要重复粘贴大 JSON，插件已采信工具正式交卷
-      return { output: [{ type: 'text', text: '已正式报到并验收通过。' }], stopReason: 'completed' }
+      // Closing text no longer needs to repeat a large JSON blob; the plugin has already accepted the formal tool submission
+      return { output: [{ type: 'text', text: 'Formal submission made and acceptance passed.' }], stopReason: 'completed' }
     },
   })
   const service = new WorkplanService10(ctx, { planApproval: false }, join(cwd, '.store'))
@@ -126,48 +126,48 @@ test('创新 1：下属主动调用 dsh_workplan_report 交卷 + 当场机检 + 
   assert.ok(reportTool)
 
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告并含核心结论', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Write a report that includes the core conclusion', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
 
   assert.equal(firstCall.ok, true)
   assert.equal(firstCall.accepted, false)
   assert.equal(firstCall.inlineRepair, 1)
-  assert.ok(firstCall.gaps.some((g) => g.includes('核心结论')))
+  assert.ok(firstCall.gaps.some((g) => g.includes('core conclusion')))
   assert.equal(secondCall.ok, true)
   assert.equal(secondCall.accepted, true)
   assert.equal(run.state, 'done')
   const loaded = service.store.load(decision.plan.planId)
-  // 全程只派了 1 次子代理（原地热返修成功，零冷启动重跑）
+  // Only one subagent was dispatched in total (in-place hot repair succeeded, zero cold restarts)
   assert.equal(loaded.nodes[0].attempts, 1)
   assert.equal(loaded.nodes[0].repairs, 0)
-  assert.equal(loaded.nodes[0].report.summary, '已补齐核心结论')
+  assert.equal(loaded.nodes[0].report.summary, 'Core conclusion added')
 })
 
-test('创新 2：动态工具面瘦身（agent/created 立即裁剪主工具与 send_message，只读节点额外剥离写工具）', async () => {
+test('Innovation 2: Dynamic tool surface slimming (agent/created immediately trims main tools and send_message; read-only nodes additionally lose write tools)', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-diet-'))
   const restrictions = []
   let createdHandler = null
   const agentsMap = new Map()
   const baseCtx = fakeCtx(cwd, {
     planJson: JSON.stringify({
-      intent: '只读调研',
-      requirements: [{ id: 'R1', text: '完成只读调研' }],
+      intent: 'Read-only research',
+      requirements: [{ id: 'R1', text: 'Complete read-only research' }],
       packages: [
         {
-          title: '只读查证',
-          goal: '只读调研',
-          deliverable: '会话内结论',
+          title: 'Read-only fact-checking',
+          goal: 'Read-only research',
+          deliverable: 'in-session conclusion',
           readOnly: true,
           taskKind: 'analysis',
           workload: 'small',
           difficulty: 2,
           effort: 'low',
-          effortWhy: '简单只读查证',
+          effortWhy: 'Simple read-only fact-checking',
           covers: ['R1'],
           inputs: [],
-          acceptance: [{ text: '有结论' }],
+          acceptance: [{ text: 'Has conclusions' }],
           quality: [],
-          steps: ['查证'],
+          steps: ['Verify'],
           dependsOn: [],
           lanes: [],
         },
@@ -219,7 +219,7 @@ test('创新 2：动态工具面瘦身（agent/created 立即裁剪主工具与 
 
   const service = apply(baseCtx, { storeDir: join(cwd, '.store'), judge: false, planApproval: false })
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '调研情况', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Research the situation', mode: 'force' })
   await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
 
   assert.equal(restrictions.length, 1)
@@ -231,33 +231,33 @@ test('创新 2：动态工具面瘦身（agent/created 立即裁剪主工具与 
   assert.ok(denied.has('edit'))
   assert.ok(denied.has('apply_patch'))
 
-  // toolAdmittedFor 对子代理开放 dsh_workplan_report 与 dsh_workplan_subtask
+  // toolAdmittedFor exposes dsh_workplan_report and dsh_workplan_subtask to subagents
   assert.equal(toolAdmittedFor('dsh_workplan_report', { session: { header: { parentSession: 'p' } } }), true)
   assert.equal(toolAdmittedFor('dsh_workplan_report', { session: { header: {} } }), false)
 })
 
-test('创新 3：dsh_workplan_run 同步零空转（先问答再在同一次调用跑完全部节点并返回 deliverables）', async () => {
+test('Innovation 3: dsh_workplan_run is synchronous with zero idling (asks questions first, then runs all nodes in the same call and returns deliverables)', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-syncrun-'))
   const planJson = JSON.stringify({
-    intent: '写报告',
-    requirements: [{ id: 'R1', text: '报告存在' }],
-    questions: [{ id: 'q1', question: '口径？', options: ['最新'], default: '最新' }],
+    intent: 'Write a report',
+    requirements: [{ id: 'R1', text: 'Report exists' }],
+    questions: [{ id: 'q1', question: 'Which basis?', options: ['Latest'], default: 'Latest' }],
     packages: [
       {
-        title: '写报告',
-        goal: '写报告',
+        title: 'Write a report',
+        goal: 'Write a report',
         deliverable: 'out/final.md',
         readOnly: false,
         taskKind: 'doc',
         workload: 'small',
         difficulty: 2,
         effort: 'low',
-        effortWhy: '简单',
+        effortWhy: 'Simple',
         covers: ['R1'],
         inputs: [],
-        acceptance: [{ text: '存在', check: { kind: 'file', path: 'out/final.md', minBytes: 5 } }],
+        acceptance: [{ text: 'Exists', check: { kind: 'file', path: 'out/final.md', minBytes: 5 } }],
         quality: [],
-        steps: ['写'],
+        steps: ['Write'],
         dependsOn: [],
         lanes: [],
       },
@@ -265,17 +265,17 @@ test('创新 3：dsh_workplan_run 同步零空转（先问答再在同一次调�
   })
   const ctx = fakeCtx(cwd, {
     planJson,
-    ask: async () => ({ answers: [{ id: 'q1', selected: ['最新'] }] }),
+    ask: async () => ({ answers: [{ id: 'q1', selected: ['Latest'] }] }),
   })
   const service = new WorkplanService10(ctx, { autoRun: false, planApproval: false }, join(cwd, '.store'))
   const tools = createWorkplanTools10(service)
   const runTool = tools.find((t) => t.name === 'dsh_workplan_run')
   const agent = makeAgent(cwd)
 
-  const planRes = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })
+  const planRes = await service.planTask({ sessionId: 'session-root', agent, task: 'Write a report', mode: 'force' })
   assert.equal(planRes.plan.state, 'awaiting-confirm')
 
-  // 一次 dsh_workplan_run 直接完成：弹窗问答 → 重建计划 → 跑完全部节点 → 返回成品总账单
+  // One dsh_workplan_run does it all: popup Q&A -> rebuild the plan -> run every node -> return the final deliverables and bill
   const runRes = await runTool.execute({}, { agent })
   assert.equal(runRes.ok, true)
   assert.equal(runRes.state, 'done')
@@ -288,35 +288,35 @@ test('创新 3：dsh_workplan_run 同步零空转（先问答再在同一次调�
   assert.ok(runRes.answers.length === 1)
 })
 
-test('创新 4：并行车道自愈（缺 acceptance/deliverable 不再扔掉，>8 条正确截断，静态规划提示置顶）', () => {
-  // 静态提示词置顶，时间放后面，命中 KV Cache
-  const prompt = plannerPrompt('分析项目结构')
+test('Innovation 4: Parallel lane self-healing (missing acceptance/deliverable are no longer discarded, >8 lanes are truncated correctly, and the static planning prompt is placed at the top)', () => {
+  // The static prompt goes first and the time goes later so it hits the KV Cache
+  const prompt = plannerPrompt('Analyze the project structure')
   assert.ok(prompt.startsWith(PLANNER_PROMPT))
 
   const json = JSON.stringify({
-    intent: '多路分析',
-    requirements: [{ id: 'R1', text: '覆盖两段分析' }],
+    intent: 'Multi-way analysis',
+    requirements: [{ id: 'R1', text: 'Cover both parts of the analysis' }],
     packages: [
       {
-        title: '并行采集',
-        goal: '分别采集',
+        title: 'Parallel collection',
+        goal: 'Collect separately',
         deliverable: 'out/merged.md',
         readOnly: false,
         taskKind: 'analysis',
         workload: 'medium',
         difficulty: 3,
         effort: 'medium',
-        effortWhy: '常规',
+        effortWhy: 'Routine',
         covers: ['R1'],
         mergeCovers: [],
         inputs: [],
-        acceptance: [{ text: '总文件存在', check: { kind: 'file', path: 'out/merged.md', minBytes: 5 } }],
+        acceptance: [{ text: 'Merged file exists', check: { kind: 'file', path: 'out/merged.md', minBytes: 5 } }],
         quality: [],
-        steps: ['收集'],
+        steps: ['Collect'],
         dependsOn: [],
         lanes: [
-          { title: '第一路', goal: '采集第一路', effort: 'low' },
-          { title: '第二路', goal: '采集第二路', effort: 'low' },
+          { title: 'Lane 1', goal: 'Collect lane 1', effort: 'low' },
+          { title: 'Lane 2', goal: 'Collect lane 2', effort: 'low' },
         ],
       },
     ],
@@ -326,14 +326,14 @@ test('创新 4：并行车道自愈（缺 acceptance/deliverable 不再扔掉，
   assert.equal(parsed.value.packages[0].lanes.length, 2)
 
   const plan = createPlan10({
-    task: '并行任务',
+    task: 'Parallel task',
     sessionId: 's',
     cwd: '/tmp',
     packages: parsed.value.packages,
     requirements: parsed.value.requirements,
     triage: { kind: 'complex', confidence: 0.9, reason: 'test', source: 'rule' },
   })
-  // P1 + L1.1 + L1.2 + M1 全部落图成功，车道自动拿到片段路径与 file check
+  // P1 + L1.1 + L1.2 + M1 all land in the graph successfully; lanes automatically get fragment paths and a file check
   assert.deepEqual(
     plan.nodes.map((n) => n.id),
     ['P1', 'L1.1', 'L1.2', 'M1'],
@@ -343,18 +343,18 @@ test('创新 4：并行车道自愈（缺 acceptance/deliverable 不再扔掉，
   assert.equal(l1.acceptance[0].check.kind, 'file')
   assert.equal(l1.acceptance[0].check.path, 'out/merged.L1.1.md')
 
-  // >8 条车道时保留前 8 条而不是丢光
-  const tenLanes = Array.from({ length: 10 }, (_, i) => ({ title: `路${i + 1}`, goal: `做第${i + 1}路`, effort: 'low' }))
+  // With >8 lanes, keep the first 8 instead of discarding them all
+  const tenLanes = Array.from({ length: 10 }, (_, i) => ({ title: `Lane ${i + 1}`, goal: `Do lane ${i + 1}`, effort: 'low' }))
   const parsedMany = parsePlanPayload(
     JSON.stringify({
-      intent: '十路',
-      requirements: [{ id: 'R1', text: '全部做完' }],
+      intent: 'Ten lanes',
+      requirements: [{ id: 'R1', text: 'Finish everything' }],
       packages: [
         {
-          title: '十路包',
-          goal: '干十路',
+          title: 'Ten-lane package',
+          goal: 'Do ten lanes',
           deliverable: 'out/all.md',
-          acceptance: ['完成'],
+          acceptance: ['Done'],
           covers: ['R1'],
           lanes: tenLanes,
         },
@@ -365,46 +365,46 @@ test('创新 4：并行车道自愈（缺 acceptance/deliverable 不再扔掉，
   assert.equal(parsedMany.value.packages[0].lanes.length, 8)
 })
 
-test('创新 5：语义选档不误杀“交易日” + AIMD 遇 429 只退避降速、绝不误升档或扣质量返修', async () => {
-  // 1) 查交易日历和收盘基线绝不误触 max
+test('Innovation 5: Semantic effort selection does not falsely flag "trading day" + on 429 AIMD only backs off and slows down, never falsely escalating effort or deducting quality repairs', async () => {
+  // 1) Looking up the trading calendar and closing baseline must never falsely trigger max
   const calNode = makeNode({
-    title: '核实日历与数据基线',
-    goal: '核实12月13日非交易日属性、12月14日至31日交易日和12月11日收盘基线',
+    title: 'Verify the calendar and data baseline',
+    goal: 'Verify that December 13 is a non-trading day, the trading days from December 14 to 31, and the December 11 closing baseline',
     deliverable: 'data/calendar.json',
     taskKind: 'data',
     effort: 'low',
   })
   assert.equal(riskFloorOf(calNode), 'low')
 
-  // 2) AIMD：2 次 429 限流后再成功 → 不升档（保持 low）、repairs === 0、attempts === 1
+  // 2) AIMD: succeed after two 429 rate limits -> no escalation (stays low), repairs === 0, attempts === 1
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-aimd-'))
   const plan = createPlan10({
-    task: '核实日历',
+    task: 'Verify the calendar',
     sessionId: 's',
     cwd,
     packages: [
       {
-        title: '核实日历',
-        goal: '核实交易日历',
+        title: 'Verify the calendar',
+        goal: 'Verify the trading calendar',
         inputs: [],
         deliverable: 'out/cal.json',
-        acceptance: [{ id: '', text: '存在', check: { kind: 'file', path: 'out/cal.json', minBytes: 2 } }],
+        acceptance: [{ id: '', text: 'Exists', check: { kind: 'file', path: 'out/cal.json', minBytes: 2 } }],
         quality: [],
         readOnly: false,
         workload: 'small',
         taskKind: 'data',
         difficulty: 1,
         effort: 'low',
-        effortReason: '简单日历查证',
+        effortReason: 'Simple calendar verification',
         covers: ['R1'],
-        steps: ['查日历'],
+        steps: ['Check the calendar'],
         dependsOn: [],
         mergeCovers: [],
         lanes: [],
         dependsOnLanes: [],
       },
     ],
-    requirements: [{ id: 'R1', text: '日历准确', source: 'user' }],
+    requirements: [{ id: 'R1', text: 'Calendar is accurate', source: 'user' }],
     triage: { kind: 'complex', confidence: 0.9, reason: 'test', source: 'rule' },
   })
 
@@ -426,8 +426,8 @@ test('创新 5：语义选档不误杀“交易日” + AIMD 遇 429 只退避�
         return {
           report: {
             status: 'done',
-            summary: '完成',
-            checks: [{ id: 'A1', criterion: '存在', result: 'pass', evidence: 'ok' }],
+            summary: 'Done',
+            checks: [{ id: 'A1', criterion: 'Exists', result: 'pass', evidence: 'ok' }],
             artifacts: [{ path: 'out/cal.json', bytes: 11, sha256: null }],
             commands: [],
             openQuestions: [],
@@ -451,12 +451,12 @@ test('创新 5：语义选档不误杀“交易日” + AIMD 遇 429 只退避�
 
   assert.equal(summary.state, 'done')
   assert.equal(calls, 3)
-  assert.equal(plan.nodes[0].effort, 'low') // 绝不因为 429 误升档
-  assert.equal(plan.nodes[0].repairs, 0) // 绝不扣质量返修次数
-  assert.ok(plan.decisions.some((d) => d.reason.includes('429限流')))
+  assert.equal(plan.nodes[0].effort, 'low') // Never falsely escalate due to 429
+  assert.equal(plan.nodes[0].repairs, 0) // Never deduct quality repair attempts
+  assert.ok(plan.decisions.some((d) => /429.*(rate|limit|throttl|backoff)/i.test(d.reason)))
 })
 
-test('创新 6：真实子会话 Token 账本采集 + 缓存 0.02x 计费权重', async () => {
+test('Innovation 6: Real sub-session token ledger collection + 0.02x cache billing weight', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-tokens-'))
   const baseCtx = fakeCtx(cwd)
   const origGet = baseCtx.get
@@ -480,29 +480,29 @@ test('创新 6：真实子会话 Token 账本采集 + 缓存 0.02x 计费权重'
 
   const service = new WorkplanService10(baseCtx, { planApproval: false }, join(cwd, '.store'))
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '写一份报告', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Write a report', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
 
   assert.equal(run.state, 'done')
-  // 阶段1理解(20+10) + 阶段2规划(20+10) + 子会话实测(1500+300, cacheRead=10000)
+  // Stage 1 understanding (20+10) + stage 2 planning (20+10) + measured sub-session usage (1500+300, cacheRead=10000)
   assert.equal(run.usage.inputTokens, 1540)
   assert.equal(run.usage.outputTokens, 320)
   assert.equal(run.usage.cacheReadTokens, 10000)
-  // cacheReadTokens 按 0.02x 计费（200），总计费 1540 + 320 + 200 = 2060，绝不会被 10000 cacheRead 撑爆预算
+  // cacheReadTokens is billed at 0.02x (200), total billed 1540 + 320 + 200 = 2060, so 10000 cacheRead never blows up the budget
   assert.equal(billed(run.usage), 2060)
 })
 
-test('零空转并发汇聚：并发多次 dsh_workplan_run(mode="wait") 共享同一个运行期 Promise，绝不重跑也不空转', async () => {
+test('Zero-idle concurrent convergence: multiple concurrent dsh_workplan_run(mode="wait") calls share the same runtime Promise, never rerunning and never idling', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-concurrent-wait-'))
   let subagentCalls = 0
   const baseCtx = fakeCtx(cwd, {
     subagent: async (brief) => {
       subagentCalls += 1
       await new Promise((resolve) => setTimeout(resolve, 40))
-      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? ''
+      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ([A-F0-9]+)/.exec(brief)?.[1] ?? ''
       const outPath = join(cwd, 'out/final.md')
       mkdirSync(dirname(outPath), { recursive: true })
-      writeFileSync(outPath, '# 并发等待合并产物\n内容完整有效，长度足够通过验收。\n', 'utf8')
+      writeFileSync(outPath, '# Concurrent wait merged artifact\nContent is complete and valid, long enough to pass acceptance.\n', 'utf8')
       const bytes = statSync(outPath).size
       return {
         output: [
@@ -510,8 +510,8 @@ test('零空转并发汇聚：并发多次 dsh_workplan_run(mode="wait") 共享�
             type: 'text',
             text: JSON.stringify({
               status: 'done',
-              summary: '已完成输出',
-              checks: [{ id: 'A1', result: 'pass', evidence: '已写入 out/final.md' }],
+              summary: 'Output completed',
+              checks: [{ id: 'A1', result: 'pass', evidence: 'Written to out/final.md' }],
               artifacts: [{ path: 'out/final.md', bytes, sha256: null }],
               commands: [],
               openQuestions: [],
@@ -530,7 +530,7 @@ test('零空转并发汇聚：并发多次 dsh_workplan_run(mode="wait") 共享�
   assert.ok(runTool)
 
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '生成并发测试产物', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Generate the concurrent test artifact', mode: 'force' })
   const planId = decision.plan.planId
 
   const [resA, resB] = await Promise.all([
@@ -548,7 +548,7 @@ test('零空转并发汇聚：并发多次 dsh_workplan_run(mode="wait") 共享�
   assert.ok(JSON.stringify(dataA.deliverables).includes('out/final.md'))
 })
 
-test('双兼容派生：扁平 startActivation 报 request required 时自动切换嵌套 request 格式完成派活', async () => {
+test('Dual-compatibility dispatch: when flat startActivation reports request required, automatically switch to the nested request format to dispatch', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-nested-spec-'))
   const seenSpecs = []
   const baseCtx = fakeCtx(cwd)
@@ -563,10 +563,10 @@ test('双兼容派生：扁平 startActivation 报 request required 时自动切
           }
           const prompt = spec.request.prompt
           const brief = typeof prompt === 'string' ? prompt : prompt?.[0]?.text ?? ''
-          const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? ''
+          const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ([A-F0-9]+)/.exec(brief)?.[1] ?? ''
           const outPath = join(cwd, 'out/final.md')
           mkdirSync(dirname(outPath), { recursive: true })
-          writeFileSync(outPath, '# 嵌套派活兼容验证\n正文内容足够长，长度足够通过验收。\n', 'utf8')
+          writeFileSync(outPath, '# Nested dispatch compatibility verification\nBody content is long enough to pass acceptance.\n', 'utf8')
           const bytes = statSync(outPath).size
           return {
             childId: 'child-nested',
@@ -577,8 +577,8 @@ test('双兼容派生：扁平 startActivation 报 request required 时自动切
                   type: 'text',
                   text: JSON.stringify({
                     status: 'done',
-                    summary: '嵌套格式完成',
-                    checks: [{ id: 'A1', result: 'pass', evidence: '已写入 out/final.md' }],
+                    summary: 'Nested format completed',
+                    checks: [{ id: 'A1', result: 'pass', evidence: 'Written to out/final.md' }],
                     artifacts: [{ path: 'out/final.md', bytes, sha256: null }],
                     commands: [],
                     openQuestions: [],
@@ -597,7 +597,7 @@ test('双兼容派生：扁平 startActivation 报 request required 时自动切
 
   const service = new WorkplanService10(baseCtx, { planApproval: false }, join(cwd, '.store'))
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '验证嵌套派活兼容', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Verify nested dispatch compatibility', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
 
   assert.equal(run.state, 'done')
@@ -610,15 +610,15 @@ test('双兼容派生：扁平 startActivation 报 request required 时自动切
   assert.ok(seenSpecs[1].request.agentOptions?.reasoningEffort)
 })
 
-test('非交互宿主防死锁：userQuestions.ask 报 no user-questions answerer 时自动采用默认值放行并一次跑完', async () => {
+test('Non-interactive host anti-deadlock: when userQuestions.ask reports no user-questions answerer, automatically adopt the defaults and finish in one run', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-headless-qa-'))
   const baseCtx = fakeCtx(cwd, {
     planJson: planPayload({
       questions: [
         {
           id: 'q1',
-          question: '报告输出格式？',
-          options: ['Markdown', '纯文本'],
+          question: 'What output format should the report use?',
+          options: ['Markdown', 'Plain text'],
           default: 'Markdown',
         },
       ],
@@ -634,10 +634,10 @@ test('非交互宿主防死锁：userQuestions.ask 报 no user-questions answere
   assert.ok(runTool)
 
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '验证非交互宿主自动采用默认值', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Verify the non-interactive host automatically adopts defaults', mode: 'force' })
   assert.ok(decision.plan)
   assert.equal(decision.plan.state, 'awaiting-confirm')
-  const planCallsAfterPlan = baseCtx.prompts.filter((p) => p.includes('任务规划器')).length
+  const planCallsAfterPlan = baseCtx.prompts.filter((p) => p.includes('Task Planner')).length
 
   const rawRun = await runTool.execute({ planId: decision.plan.planId, mode: 'wait' }, { sessionId: 'session-root', agent })
   const runData = typeof rawRun === 'string' ? JSON.parse(rawRun) : rawRun
@@ -645,17 +645,17 @@ test('非交互宿主防死锁：userQuestions.ask 报 no user-questions answere
   assert.equal(runData.ok, true)
   assert.equal(runData.state, 'done')
   assert.ok(Array.isArray(runData.answers) && runData.answers.some((a) => String(a).includes('Markdown')))
-  // 采用计划自带默认值直接就绪，不额外重调规划器
-  assert.equal(baseCtx.prompts.filter((p) => p.includes('任务规划器')).length, planCallsAfterPlan)
+  // Use the plan's own defaults to become ready directly without calling the planner again
+  assert.equal(baseCtx.prompts.filter((p) => p.includes('Task Planner')).length, planCallsAfterPlan)
 
   const saved = service.store.load(decision.plan.planId)
   assert.ok(saved)
   assert.equal(saved.state, 'done')
   assert.equal(saved.pendingQuestions.length, 0)
-  assert.ok(saved.notes.some((n) => n.includes('非交互环境（无问答前端）')))
+  assert.ok(saved.notes.some((n) => /non-interactive/i.test(n)))
 })
 
-test('真实账本兜底：readSessionTokenUsage 兼容 DSH stream usage，且 sessions.get 为空时仍能从子会话快照捕获真实用量', async () => {
+test('Real ledger fallback: readSessionTokenUsage is compatible with DSH stream usage and still captures real usage from the sub-session snapshot when sessions.get is empty', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-stream-usage-'))
   const childSession = {
     id: 'child-stream-1',
@@ -701,14 +701,14 @@ test('真实账本兜底：readSessionTokenUsage 兼容 DSH stream usage，且 s
     estimatedTokens: 0,
   })
 
-  // 模拟 DSH 0.2.3-alpha.4 结算前释放 resident session，导致 sessions.get(childId) 返回 undefined
+  // Simulate DSH 0.2.3-alpha.4 releasing the resident session before settlement, so sessions.get(childId) returns undefined
   let reportToolRef = null
   const baseCtx = fakeCtx(cwd, {
     subagent: async (brief) => {
-      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? ''
+      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ([A-F0-9]+)/.exec(brief)?.[1] ?? ''
       const outPath = join(cwd, 'out/final.md')
       mkdirSync(dirname(outPath), { recursive: true })
-      writeFileSync(outPath, '# DSH stream usage verify\n内容充足通过核验。\n', 'utf8')
+      writeFileSync(outPath, '# DSH stream usage verify\nContent is sufficient to pass verification.\n', 'utf8')
       const bytes = statSync(outPath).size
       const childAgent = {
         id: 'child-mock',
@@ -719,8 +719,8 @@ test('真实账本兜底：readSessionTokenUsage 兼容 DSH stream usage，且 s
         {
           action: 'done',
           nonce,
-          summary: '完成输出',
-          checks: [{ id: 'A1', result: 'pass', evidence: '已写入' }],
+          summary: 'Output completed',
+          checks: [{ id: 'A1', result: 'pass', evidence: 'Written' }],
           artifacts: [{ path: 'out/final.md', bytes }],
         },
         { agent: childAgent },
@@ -737,31 +737,31 @@ test('真实账本兜底：readSessionTokenUsage 兼容 DSH stream usage，且 s
   assert.ok(reportToolRef)
 
   const agent = makeAgent(cwd)
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '验证 stream usage 捕获', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Verify stream usage capture', mode: 'force' })
   const run = await service.runPlanFor({ sessionId: 'session-root', planId: decision.plan.planId, agent, mode: 'wait' })
 
   assert.equal(run.state, 'done')
-  assert.equal(run.usage.inputTokens, 590) // 阶段1(20) + 阶段2(20) + 子会话550
-  assert.equal(run.usage.outputTokens, 220) // 阶段1(10) + 阶段2(10) + 子会话200
+  assert.equal(run.usage.inputTokens, 590) // Stage 1 (20) + stage 2 (20) + sub-session 550
+  assert.equal(run.usage.outputTokens, 220) // Stage 1 (10) + stage 2 (10) + sub-session 200
   assert.equal(run.usage.cacheReadTokens, 5000)
 })
 
-test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子代理补齐并置为 done', async () => {
+test('Merge self-healing: when deterministic concatenation is missing a keyword, automatically invoke a lightweight repair subagent to fill it in and mark the node done', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp112-merge-repair-'))
   const plan = createPlan10({
-    task: '并行写两节再合成总报告',
+    task: 'Write two sections in parallel and merge them into the final report',
     sessionId: 's-merge',
     cwd,
-    requirements: [{ id: 'R1', text: '包含两节内容及最终交付结论' }],
+    requirements: [{ id: 'R1', text: 'Include both sections and the final delivery conclusion' }],
     packages: [
       {
-        title: '合成总报告',
-        goal: '把两节拼成 out/merged.md 并含最终交付结论',
+        title: 'Merge the final report',
+        goal: 'Concatenate both sections into out/merged.md and include the final delivery conclusion',
         inputs: [],
         deliverable: 'out/merged.md',
         acceptance: [
-          { id: 'A1', text: '文件存在', check: { kind: 'file', path: 'out/merged.md', minBytes: 10 } },
-          { id: 'A2', text: '含最终交付结论', check: { kind: 'contains', path: 'out/merged.md', text: '最终交付结论' } },
+          { id: 'A1', text: 'File exists', check: { kind: 'file', path: 'out/merged.md', minBytes: 10 } },
+          { id: 'A2', text: 'Includes the final delivery conclusion', check: { kind: 'contains', path: 'out/merged.md', text: 'Final delivery conclusion' } },
         ],
         quality: [],
         readOnly: false,
@@ -769,45 +769,45 @@ test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子�
         taskKind: 'doc',
         difficulty: 2,
         effort: 'low',
-        effortReason: '文档',
+        effortReason: 'Document',
         covers: ['R1'],
-        steps: ['写入两节', '合并'],
+        steps: ['Write both sections', 'Merge'],
         dependsOn: [],
         mergeCovers: [],
         dependsOnLanes: [],
         lanes: [
           {
-            title: '第一节',
-            goal: '写第一节',
+            title: 'Section 1',
+            goal: 'Write section 1',
             inputs: [],
             deliverable: 'out/part1.md',
-            acceptance: [{ id: 'A1', text: '文件存在', check: { kind: 'file', path: 'out/part1.md', minBytes: 5 } }],
+            acceptance: [{ id: 'A1', text: 'File exists', check: { kind: 'file', path: 'out/part1.md', minBytes: 5 } }],
             quality: [],
             readOnly: false,
             workload: 'small',
             taskKind: 'doc',
             difficulty: 1,
             effort: 'low',
-            effortReason: '小章节',
+            effortReason: 'Small section',
             covers: ['R1'],
-            steps: ['写 part1'],
+            steps: ['Write part1'],
             dependsOnLanes: [],
           },
           {
-            title: '第二节',
-            goal: '写第二节',
+            title: 'Section 2',
+            goal: 'Write section 2',
             inputs: [],
             deliverable: 'out/part2.md',
-            acceptance: [{ id: 'A1', text: '文件存在', check: { kind: 'file', path: 'out/part2.md', minBytes: 5 } }],
+            acceptance: [{ id: 'A1', text: 'File exists', check: { kind: 'file', path: 'out/part2.md', minBytes: 5 } }],
             quality: [],
             readOnly: false,
             workload: 'small',
             taskKind: 'doc',
             difficulty: 1,
             effort: 'low',
-            effortReason: '小章节',
+            effortReason: 'Small section',
             covers: [],
-            steps: ['写 part2'],
+            steps: ['Write part2'],
             dependsOnLanes: [],
           },
         ],
@@ -823,10 +823,10 @@ test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子�
         const outPath = join(cwd, node.deliverable)
         mkdirSync(dirname(outPath), { recursive: true })
         if (node.id === 'M1') {
-          // 轻量归并修补：保留原拼接内容并补齐缺失关键字
-          writeFileSync(outPath, '第一部分\n第二部分\n\n## 最终交付结论\n全部通过。\n', 'utf8')
+          // Lightweight merge repair: keep the original concatenated content and add the missing keyword
+          writeFileSync(outPath, 'Part 1\nPart 2\n\n## Final delivery conclusion\nAll checks passed.\n', 'utf8')
         } else {
-          writeFileSync(outPath, `${node.id} 内容\n`, 'utf8')
+          writeFileSync(outPath, `${node.id} content\n`, 'utf8')
         }
         return {
           report: {
@@ -849,12 +849,12 @@ test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子�
     merge: async (_mergeNode, pkg, lanes, reports) => {
       const target = join(cwd, pkg.deliverable)
       mkdirSync(dirname(target), { recursive: true })
-      writeFileSync(target, '第一部分\n第二部分\n', 'utf8')
+      writeFileSync(target, 'Part 1\nPart 2\n', 'utf8')
       return {
         ok: true,
         report: {
           status: 'done',
-          summary: `合并 ${lanes.length} 条车道`,
+          summary: `Merged ${lanes.length} lanes`,
           checks: [],
           artifacts: reports.flatMap((r) => r.artifacts),
           commands: [],
@@ -862,7 +862,7 @@ test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子�
           question: null,
           options: [],
         },
-        coverage: [{ acceptanceId: 'R1', text: '覆盖', coveredBy: ['L1.1'], ok: true }],
+        coverage: [{ acceptanceId: 'R1', text: 'Covered', coveredBy: ['L1.1'], ok: true }],
         conflicts: [],
         gaps: [],
       }
@@ -873,28 +873,28 @@ test('归并自愈：确定性拼接缺关键字时自动拉起轻量修补子�
   })
 
   assert.equal(summary.state, 'done')
-  assert.equal(calls.length, 3) // L1.1, L1.2 + 1 次 M1 轻量修补
+  assert.equal(calls.length, 3) // L1.1 and L1.2 plus one lightweight M1 repair
   assert.equal(calls[2].id, 'M1')
   assert.equal(calls[2].effort, 'low')
   assert.ok(plan.decisions.some((d) => d.action === 'repair' && d.nodeId === 'M1'))
 })
 
-test('精细定档：小体量机械常量配置代码保持 low，不被硬抬到 high', () => {
+test('Precise effort selection: small mechanical constant/config code stays low and is not forcibly raised to high', () => {
   const mechanicalCode = makeNode({
     taskKind: 'code',
     workload: 'small',
-    title: '生成税率配置',
-    goal: '机械生成四档常量配置 config/brackets.mjs',
+    title: 'Generate the tax rate configuration',
+    goal: 'Mechanically generate a four-bracket constant config in config/brackets.mjs',
     deliverable: 'config/brackets.mjs',
-    steps: ['写入固定常量'],
+    steps: ['Write fixed constants'],
   })
   assert.equal(riskFloorOf(mechanicalCode), 'low')
 
   const coreCode = makeNode({
     taskKind: 'code',
     workload: 'medium',
-    title: '实现核心计算模块',
-    goal: '实现阶梯计算与校验逻辑',
+    title: 'Implement the core calculation module',
+    goal: 'Implement tiered calculation and validation logic',
     deliverable: 'src/calc.mjs',
   })
   assert.equal(riskFloorOf(coreCode), 'high')

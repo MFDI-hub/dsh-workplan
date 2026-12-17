@@ -1,4 +1,4 @@
-// 11.2 旧计划兼容：不因为少字段/旧档位/旧只读矛盾而打不开。
+// 11.2 Legacy plan compatibility: plans still open despite missing fields, old effort levels, or old read-only contradictions.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -15,9 +15,9 @@ function oldPlan(overrides = {}) {
     sourceMessageId: null,
     fingerprint: 'fp',
     cwd: '/tmp',
-    task: '旧任务',
-    intent: '旧任务',
-    taskSummary: '旧任务',
+    task: 'Legacy task',
+    intent: 'Legacy task',
+    taskSummary: 'Legacy task',
     createdAt: 1,
     updatedAt: 1,
     state: 'blocked',
@@ -26,11 +26,11 @@ function oldPlan(overrides = {}) {
         id: 'P1',
         kind: 'package',
         parentId: null,
-        title: '取数',
-        goal: '取数',
+        title: 'Fetch data',
+        goal: 'Fetch data',
         inputs: [],
-        deliverable: '基线数据表（CSV 格式）',
-        acceptance: [{ id: 'A1', text: '基线数据表文件存在' }],
+        deliverable: 'Baseline data table (CSV format)',
+        acceptance: [{ id: 'A1', text: 'Baseline data table file exists' }],
         quality: [],
         dependsOn: [],
         readOnly: true,
@@ -68,7 +68,7 @@ function oldPlan(overrides = {}) {
   }
 }
 
-test('旧计划：补齐 engineVersion/requirements/steps，旧三档映射到新五档', () => {
+test('Legacy plan: backfill engineVersion/requirements/steps and map the old three levels to the new five', () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp11-store-'))
   mkdirSync(join(dir, 'plans'), { recursive: true })
   writeFileSync(join(dir, 'plans/wp-old-0001.json'), JSON.stringify(oldPlan()))
@@ -81,7 +81,7 @@ test('旧计划：补齐 engineVersion/requirements/steps，旧三档映射到�
   assert.equal(plan.nodes[0].effort, 'high')
 })
 
-test('旧计划：只读与“文件存在”验收矛盾时，加载后自动改为可写', () => {
+test('Legacy plan: when read-only conflicts with a file-exists acceptance, automatically switch to writable on load', () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp11-store2-'))
   mkdirSync(join(dir, 'plans'), { recursive: true })
   writeFileSync(join(dir, 'plans/wp-old-0001.json'), JSON.stringify(oldPlan()))

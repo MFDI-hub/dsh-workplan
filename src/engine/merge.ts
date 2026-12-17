@@ -1,4 +1,4 @@
-// 11.5.0 确定性归并：覆盖矩阵 + 产物检查 + 语义精化事实等价核对。
+// 11.5.0 deterministic merge: coverage matrix + artifact checks + semantic-refinement fact equivalence checks.
 import type { Artifact, Check, CoverageRow, MergeOutcome, NodeReport, Requirement, WorkNode } from './types.js';
 
 export type { MergeOutcome };
@@ -16,7 +16,7 @@ export interface MergeOptions {
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'must', 'should', 'can', 'not',
-  '一个', '并且', '同时', '以及', '必须', '需要', '可以', '不能', '所有', '至少', '包含',
+  '\u4e00\u4e2a', '\u5e76\u4e14', '\u540c\u65f6', '\u4ee5\u53ca', '\u5fc5\u987b', '\u9700\u8981', '\u53ef\u4ee5', '\u4e0d\u80fd', '\u6240\u6709', '\u81f3\u5c11', '\u5305\u542b',
 ]);
 
 function tokens(text: string): Set<string> {
@@ -72,7 +72,7 @@ function buildCoverage(
   if (requiredIds.length > 0) {
     const rows = requiredIds.map((id) => {
       const coveredBy = lanes.filter((lane) => (lane.covers ?? []).includes(id)).map((lane) => lane.id);
-      if (coveredBy.length === 0 && mergeLevel.has(id)) coveredBy.push('归并');
+      if (coveredBy.length === 0 && mergeLevel.has(id)) coveredBy.push('merge');
       return {
         acceptanceId: id,
         text: requirementText.get(id) ?? id,
@@ -86,7 +86,7 @@ function buildCoverage(
     const coveredBy = lanes
       .filter((lane) => laneCovers(criterion.text, criterion.id, lane))
       .map((lane) => lane.id);
-    if (coveredBy.length === 0 && isMergeLevel(criterion.text)) coveredBy.push('归并');
+    if (coveredBy.length === 0 && isMergeLevel(criterion.text)) coveredBy.push('merge');
     return {
       acceptanceId: criterion.id,
       text: criterion.text,
@@ -99,15 +99,15 @@ function buildCoverage(
 function checkLaneDone(lanes: readonly WorkNode[], reports: readonly NodeReport[]): string[] {
   const gaps: string[] = [];
   if (reports.length !== lanes.length) {
-    gaps.push(`交卷数量与车道数量不一致（${reports.length}/${lanes.length}）`);
+    gaps.push(`Report count does not match lane count (${reports.length}/${lanes.length})`);
   }
   for (let index = 0; index < lanes.length; index += 1) {
     const lane = lanes[index];
     const report = reports[index];
     if (!lane) continue;
-    if (lane.state !== 'done') gaps.push(`车道 ${lane.id} 未完成（状态 ${lane.state}）`);
-    if (!report) gaps.push(`车道 ${lane.id} 没有交卷`);
-    else if (report.status !== 'done') gaps.push(`车道 ${lane.id} 交卷状态是 ${report.status}`);
+    if (lane.state !== 'done') gaps.push(`Lane ${lane.id} is not done (state ${lane.state})`);
+    if (!report) gaps.push(`Lane ${lane.id} has no report`);
+    else if (report.status !== 'done') gaps.push(`Lane ${lane.id} report status is ${report.status}`);
   }
   return gaps;
 }
@@ -152,7 +152,7 @@ function boundaryContains(haystack: string, needle: string): boolean {
   return false;
 }
 
-/** 11.5.0 语义精化包容判断（100% 领域无关）："002555" ⊂ "002555 三七互娱"、"2026-12-11" ⊂ "2026-12-11 收盘" 判为精化一致，真矛盾仍拦截 */
+/** 11.5.0 semantic-refinement inclusion check (100% domain-agnostic): "002555" ⊂ "002555 37 Interactive Entertainment" and "2026-12-11" ⊂ "2026-12-11 close" count as consistent refinements; real contradictions are still rejected */
 function areSubsumptionRefinements(values: readonly string[]): boolean {
   const norms = [...new Set(values.map(normFactText).filter(Boolean))];
   if (norms.length <= 1) return true;
@@ -187,13 +187,13 @@ function checkFacts(
     if (!sharedKeys && list.every((item) => isNumericFact(item.value))) continue;
     const distinct = [...new Set(list.map((item) => item.value))];
     if (distinct.length > 1 && !(constants === undefined && areSubsumptionRefinements(distinct))) {
-      conflicts.push(`事实冲突：${key} = ${distinct.join(' / ')}`);
+      conflicts.push(`Fact conflict: ${key} = ${distinct.join(' / ')}`);
     }
     if (constants && key in constants) {
       const expected = constants[key];
       for (const item of list) {
         if (item.value !== expected) {
-          conflicts.push(`与共享常量不一致：${key} = ${item.value}（应为 ${expected}）`);
+          conflicts.push(`Inconsistent with shared constant: ${key} = ${item.value} (expected ${expected})`);
         }
       }
     }
@@ -227,29 +227,29 @@ export function mergeLanes(
   checks.push(
     makeCheck(
       'M1',
-      '所有车道完成',
+      'All lanes complete',
       laneGaps.length === 0,
-      laneGaps.length === 0 ? `共 ${lanes.length} 条车道全部完成` : laneGaps.slice(0, 4).join('；'),
+      laneGaps.length === 0 ? `All ${lanes.length} lanes complete` : laneGaps.slice(0, 4).join('; '),
     ),
   );
 
   const uncovered = coverage.filter((row) => !row.ok);
-  gaps.push(...uncovered.map((row) => `需求未覆盖：${row.acceptanceId} ${row.text}`));
+  gaps.push(...uncovered.map((row) => `Requirement not covered: ${row.acceptanceId} ${row.text}`));
   checks.push(
     makeCheck(
       'M2',
-      '父包每条需求至少被一条车道或归并覆盖',
+      'Every requirement of the parent package is covered by at least one lane or the merge',
       uncovered.length === 0,
       uncovered.length === 0
-        ? `覆盖 ${coverage.length}/${coverage.length}`
-        : `未覆盖 ${uncovered.map((row) => row.acceptanceId).join('、')}`,
+        ? `Covered ${coverage.length}/${coverage.length}`
+        : `Not covered: ${uncovered.map((row) => row.acceptanceId).join(', ')}`,
     ),
   );
 
   const artifacts = collectArtifacts(reports);
   const artifactGaps: string[] = [];
   for (const artifact of artifacts) {
-    if (artifact.bytes !== null && artifact.bytes <= 0) artifactGaps.push(`产物为空：${artifact.path}`);
+    if (artifact.bytes !== null && artifact.bytes <= 0) artifactGaps.push(`Artifact is empty: ${artifact.path}`);
     const custom = options.checkArtifact?.(artifact) ?? null;
     if (custom) artifactGaps.push(custom);
   }
@@ -257,9 +257,9 @@ export function mergeLanes(
   checks.push(
     makeCheck(
       'M3',
-      '所有声明产物存在且非空',
+      'All declared artifacts exist and are non-empty',
       artifactGaps.length === 0,
-      artifactGaps.length === 0 ? `检查 ${artifacts.length} 个产物` : artifactGaps.slice(0, 4).join('；'),
+      artifactGaps.length === 0 ? `Checked ${artifacts.length} artifacts` : artifactGaps.slice(0, 4).join('; '),
     ),
   );
 
@@ -267,16 +267,16 @@ export function mergeLanes(
   checks.push(
     makeCheck(
       'M4',
-      '跨车道事实一致',
+      'Cross-lane facts are consistent',
       conflicts.length === 0,
-      conflicts.length === 0 ? '未发现冲突' : conflicts.slice(0, 4).join('；'),
+      conflicts.length === 0 ? 'No conflicts found' : conflicts.slice(0, 4).join('; '),
     ),
   );
 
   const ok = gaps.length === 0 && conflicts.length === 0;
   const summary = ok
-    ? `归并完成：${lanes.length} 条车道、${coverage.length} 条需求全部覆盖，${artifacts.length} 个产物通过检查`
-    : `归并没有通过：${gaps.length} 个缺口、${conflicts.length} 个冲突`;
+    ? `Merge complete: ${lanes.length} lanes, all ${coverage.length} requirements covered, ${artifacts.length} artifacts passed checks`
+    : `Merge did not pass: ${gaps.length} gaps, ${conflicts.length} conflicts`;
   const report: NodeReport = {
     status: ok ? 'done' : 'blocked',
     summary,
@@ -292,6 +292,6 @@ export function mergeLanes(
 
 export function renderCoverage(coverage: readonly CoverageRow[]): string {
   return coverage
-    .map((row) => `${row.acceptanceId} [${row.ok ? '√' : '×'}] ${row.text} <- ${row.coveredBy.join(',') || '无'}`)
+    .map((row) => `${row.acceptanceId} [${row.ok ? '√' : '×'}] ${row.text} <- ${row.coveredBy.join(',') || 'none'}`)
     .join('\n');
 }
