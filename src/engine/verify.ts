@@ -1,4 +1,4 @@
-// 11.4.0 机器核验：纯文件系统实测 + 从零开始新鲜度校验 + 自动回填真实字节数（取消猜字节误杀）。
+// 11.4.0 machine verification: pure filesystem measurement + fresh-start recency check + automatic backfill of real byte counts (no more killing results over guessed byte counts).
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -8,9 +8,9 @@ import { isRecord } from './types.js';
 export interface VerifyContext10 {
   cwd: string;
   startedAt?: number;
-  /** 11.4.0：是否处于“完全从零开始”模式，若是则校验产物的修改时间必须晚于本次任务启动 */
+  /** 11.4.0: whether "completely from scratch" mode is active; if so, artifact modification times must be later than this task's start */
   freshStart?: boolean;
-  /** 11.4.0：计划创建时间戳（用于 freshStart 新鲜度兜底基准） */
+  /** 11.4.0: plan creation timestamp (fallback baseline for freshStart recency) */
   planCreatedAt?: number;
   ignorePaths?: readonly string[];
   requirements?: ReadonlyArray<{ question: string; answer: string }>;
@@ -108,8 +108,8 @@ function countHan(text: string): number {
 function readText(path: string): { ok: true; text: string } | { ok: false; error: string } {
   try {
     const stat = statSync(path);
-    if (!stat.isFile()) return { ok: false, error: '不是普通文件' };
-    if (stat.size > MAX_CHECK_BYTES) return { ok: false, error: `文件超过 ${MAX_CHECK_BYTES} 字节，拒绝整读` };
+    if (!stat.isFile()) return { ok: false, error: 'Not a regular file' };
+    if (stat.size > MAX_CHECK_BYTES) return { ok: false, error: `File exceeds ${MAX_CHECK_BYTES} bytes; refusing to read it whole` };
     return { ok: true, text: readFileSync(path, 'utf8') };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -118,33 +118,33 @@ function readText(path: string): { ok: true; text: string } | { ok: false; error
 
 export function runAcceptanceCheck(check: AcceptanceCheck, cwd: string): CheckRun {
   const absolute = safeTarget(cwd, check.path);
-  if (!absolute) return { result: 'fail', evidence: `路径越界或不是相对路径：${check.path}` };
+  if (!absolute) return { result: 'fail', evidence: `Path escapes the workspace or is not relative: ${check.path}` };
 
   if (check.kind === 'file') {
     const facts = statOf(absolute);
-    if (facts.kind !== 'file') return { result: 'fail', evidence: `${check.path} 不存在或不是文件` };
+    if (facts.kind !== 'file') return { result: 'fail', evidence: `${check.path} does not exist or is not a file` };
     const minBytes = Math.max(0, check.minBytes ?? 1);
     if (facts.bytes < minBytes) {
-      return { result: 'fail', evidence: `${check.path} 只有 ${facts.bytes} 字节（至少 ${minBytes}）` };
+      return { result: 'fail', evidence: `${check.path} is only ${facts.bytes} bytes (at least ${minBytes})` };
     }
-    return { result: 'pass', evidence: `${check.path} 存在，${facts.bytes} 字节` };
+    return { result: 'pass', evidence: `${check.path} exists, ${facts.bytes} bytes` };
   }
 
   const read = readText(absolute);
-  if (!read.ok) return { result: 'fail', evidence: `${check.path} 读取失败：${read.error}` };
+  if (!read.ok) return { result: 'fail', evidence: `${check.path} read failed: ${read.error}` };
 
   if (check.kind === 'contains') {
     const hit = read.text.includes(check.text);
     return {
       result: hit ? 'pass' : 'fail',
-      evidence: hit ? `${check.path} 含「${check.text.slice(0, 60)}」` : `${check.path} 不含「${check.text.slice(0, 60)}」`,
+      evidence: hit ? `${check.path} contains "${check.text.slice(0, 60)}"` : `${check.path} does not contain "${check.text.slice(0, 60)}"`,
     };
   }
   if (check.kind === 'absent') {
     const hit = read.text.includes(check.text);
     return {
       result: hit ? 'fail' : 'pass',
-      evidence: hit ? `${check.path} 仍含「${check.text.slice(0, 60)}」` : `${check.path} 已不含「${check.text.slice(0, 60)}」`,
+      evidence: hit ? `${check.path} still contains "${check.text.slice(0, 60)}"` : `${check.path} no longer contains "${check.text.slice(0, 60)}"`,
     };
   }
   if (check.kind === 'chars') {
@@ -152,7 +152,7 @@ export function runAcceptanceCheck(check: AcceptanceCheck, cwd: string): CheckRu
     const ok = count >= check.min && count <= check.max;
     return {
       result: ok ? 'pass' : 'fail',
-      evidence: `${check.path} 汉字数 ${count}（要求 ${check.min}-${check.max}）`,
+      evidence: `${check.path} Han character count ${count} (required ${check.min}-${check.max})`,
     };
   }
   if (check.kind === 'words') {
@@ -160,7 +160,7 @@ export function runAcceptanceCheck(check: AcceptanceCheck, cwd: string): CheckRu
     const ok = count >= check.min && count <= check.max;
     return {
       result: ok ? 'pass' : 'fail',
-      evidence: `${check.path} 单词数 ${count}（要求 ${check.min}-${check.max}）`,
+      evidence: `${check.path} word count ${count} (required ${check.min}-${check.max})`,
     };
   }
   if (check.kind === 'lines') {
@@ -168,7 +168,7 @@ export function runAcceptanceCheck(check: AcceptanceCheck, cwd: string): CheckRu
     const ok = count >= check.min && count <= check.max;
     return {
       result: ok ? 'pass' : 'fail',
-      evidence: `${check.path} 非空行数 ${count}（要求 ${check.min}-${check.max}）`,
+      evidence: `${check.path} non-empty line count ${count} (required ${check.min}-${check.max})`,
     };
   }
   if (check.kind === 'json_keys') {
@@ -176,16 +176,16 @@ export function runAcceptanceCheck(check: AcceptanceCheck, cwd: string): CheckRu
     try {
       parsed = JSON.parse(read.text) as unknown;
     } catch (error) {
-      return { result: 'fail', evidence: `${check.path} 不是合法 JSON：${error instanceof Error ? error.message : '解析失败'}` };
+      return { result: 'fail', evidence: `${check.path} is not valid JSON: ${error instanceof Error ? error.message : 'parse failed'}` };
     }
-    if (!isRecord(parsed)) return { result: 'fail', evidence: `${check.path} 的 JSON 根不是对象` };
+    if (!isRecord(parsed)) return { result: 'fail', evidence: `${check.path} JSON root is not an object` };
     const missing = check.keys.filter((key) => !(key in parsed));
     return {
       result: missing.length === 0 ? 'pass' : 'fail',
-      evidence: missing.length === 0 ? `${check.path} 含全部键` : `${check.path} 缺少键：${missing.join('、')}`,
+      evidence: missing.length === 0 ? `${check.path} contains all keys` : `${check.path} missing keys: ${missing.join(', ')}`,
     };
   }
-  return { result: 'unverified', evidence: '不认识的结构化检查' };
+  return { result: 'unverified', evidence: 'Unrecognized structured check' };
 }
 
 export function typedChecks(node: WorkNode, cwd: string): Check[] {
@@ -209,18 +209,18 @@ function acceptanceGaps(node: WorkNode, report: NodeReport, own: readonly Check[
   for (const criterion of node.acceptance) {
     const typed = own.find((item) => item.id === criterion.id);
     if (typed) {
-      if (typed.result !== 'pass') gaps.push(`验收 ${criterion.id} 未通过（${typed.evidence}）`);
+      if (typed.result !== 'pass') gaps.push(`Acceptance ${criterion.id} failed (${typed.evidence})`);
       continue;
     }
     const check =
       report.checks.find((item) => item.id === criterion.id) ??
       report.checks.find((item) => normalize(item.criterion) === normalize(criterion.text));
     if (!check) {
-      gaps.push(`验收 ${criterion.id} 没有回应：${criterion.text}`);
+      gaps.push(`Acceptance ${criterion.id} has no response: ${criterion.text}`);
       continue;
     }
-    if (check.result !== 'pass') gaps.push(`验收 ${criterion.id} 未通过（${check.result}）`);
-    else if (check.evidence.trim().length === 0) gaps.push(`验收 ${criterion.id} 判了 pass 却没写证据`);
+    if (check.result !== 'pass') gaps.push(`Acceptance ${criterion.id} failed (${check.result})`);
+    else if (check.evidence.trim().length === 0) gaps.push(`Acceptance ${criterion.id} was marked pass but provided no evidence`);
   }
   return gaps;
 }
@@ -265,38 +265,38 @@ function artifactGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext10):
     }
 
     if (!insideCwd(ctx.cwd, absolute)) {
-      gaps.push(`产物路径越界：${ref}`);
+      gaps.push(`Artifact path escapes the workspace: ${ref}`);
       continue;
     }
     try {
       const real = realpathSync(absolute);
       if (!insideCwd(realBase(ctx.cwd), real)) {
-        gaps.push(`产物通过符号链接越界：${ref}`);
+        gaps.push(`Artifact escapes the workspace via symlink: ${ref}`);
         continue;
       }
     } catch {
       // ignore
     }
     if (facts.kind === 'missing') {
-      gaps.push(`产物不存在：${ref}`);
+      gaps.push(`Artifact does not exist: ${ref}`);
       continue;
     }
     if (facts.kind !== 'file') {
-      gaps.push(`产物不是文件：${ref}`);
+      gaps.push(`Artifact is not a file: ${ref}`);
       continue;
     }
-    if (facts.bytes === 0) gaps.push(`产物是空文件：${ref}`);
-    // 11.4.0：取消大模型猜字节数导致的无谓返修，只要文件存在且非空，自动校正回真实字节数
+    if (facts.bytes === 0) gaps.push(`Artifact is an empty file: ${ref}`);
+    // 11.4.0: stop needless rework caused by the model guessing byte counts; as long as the file exists and is non-empty, correct it to the real byte count
     if (facts.bytes > 0) {
       artifact.bytes = facts.bytes;
     }
     if (artifact.sha256 !== null) {
       if (!SHA256_HEX.test(artifact.sha256)) {
-        gaps.push(`产物指纹格式不对：${ref}`);
+        gaps.push(`Invalid artifact fingerprint format: ${ref}`);
       } else {
         const actual = sha256Of(absolute);
-        if (actual === null) gaps.push(`产物无法读取：${ref}`);
-        else if (actual !== artifact.sha256.toLowerCase()) gaps.push(`产物指纹不一致：${ref}`);
+        if (actual === null) gaps.push(`Artifact cannot be read: ${ref}`);
+        else if (actual !== artifact.sha256.toLowerCase()) gaps.push(`Artifact fingerprint mismatch: ${ref}`);
       }
     }
   }
@@ -307,22 +307,22 @@ export function deliverableGaps(node: WorkNode, ctx: VerifyContext10): string[] 
   const ref = cleanRef(node.deliverable);
   if (!ref || !looksLikePath(ref)) return [];
   const absolute = absoluteOf(ctx.cwd, ref);
-  if (!insideCwd(ctx.cwd, absolute)) return [`主产物路径越界：${ref}`];
+  if (!insideCwd(ctx.cwd, absolute)) return [`Main deliverable path escapes the workspace: ${ref}`];
   try {
     const real = realpathSync(absolute);
-    if (!insideCwd(realBase(ctx.cwd), real)) return [`主产物通过符号链接越界：${ref}`];
+    if (!insideCwd(realBase(ctx.cwd), real)) return [`Main deliverable escapes the workspace via symlink: ${ref}`];
   } catch {
     // ignore
   }
   const facts = statOf(absolute);
-  if (facts.kind === 'missing') return [`主产物不存在：${ref}`];
-  if (node.readOnly) return [`只读节点的主产物不能是文件路径：${ref}`];
-  if (facts.kind === 'file' && facts.bytes === 0) return [`主产物是空文件：${ref}`];
-  if (facts.kind === 'other') return [`主产物不是普通文件/目录：${ref}`];
+  if (facts.kind === 'missing') return [`Main deliverable does not exist: ${ref}`];
+  if (node.readOnly) return [`A read-only node's main deliverable cannot be a file path: ${ref}`];
+  if (facts.kind === 'file' && facts.bytes === 0) return [`Main deliverable is an empty file: ${ref}`];
+  if (facts.kind === 'other') return [`Main deliverable is not a regular file or directory: ${ref}`];
   if (ctx.freshStart && facts.kind === 'file') {
     const cutoff = ctx.startedAt ?? ctx.planCreatedAt;
     if (typeof cutoff === 'number' && facts.mtimeMs > 0 && facts.mtimeMs < cutoff - 2_000) {
-      return [`主产物是历史旧文件（修改时间早于本次开工），从零模式下禁止复用旧文件：${ref}`];
+      return [`Main deliverable is a stale file (modified before this run); fresh-start mode forbids reusing old files: ${ref}`];
     }
   }
   return [];
@@ -333,11 +333,11 @@ function commandGaps(report: NodeReport): string[] {
   for (const proof of report.commands) {
     if (proof.source !== 'executed') continue;
     if (proof.exit === null) {
-      gaps.push(`命令没有真实退出码：${proof.cmd.slice(0, 80)}`);
+      gaps.push(`Command has no real exit code: ${proof.cmd.slice(0, 80)}`);
       continue;
     }
     if (proof.exit !== 0 && !PROBE_COMMAND.test(proof.cmd)) {
-      gaps.push(`命令退出码非 0：${proof.cmd.slice(0, 80)}（${proof.exit}）`);
+      gaps.push(`Command exit code is non-zero: ${proof.cmd.slice(0, 80)} (${proof.exit})`);
     }
   }
   return gaps;
@@ -349,14 +349,14 @@ function readOnlyGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext10):
   const declared = new Set(report.artifacts.map((artifact) => cleanRef(artifact.path)).filter((item) => item.length > 0));
   for (const write of node.workspaceWrites ?? []) {
     const clean = cleanRef(write);
-    if (clean && !declared.has(clean)) gaps.push(`只读节点出现未声明写入：${clean}`);
+    if (clean && !declared.has(clean)) gaps.push(`Undeclared write on a read-only node: ${clean}`);
   }
   if (ctx.auditWrites) {
     try {
       const writes = ctx.auditWrites(node, ctx.startedAt ?? null, [...declared]);
-      for (const path of writes.slice(0, 6)) gaps.push(`只读节点出现未声明写入：${path}`);
+      for (const path of writes.slice(0, 6)) gaps.push(`Undeclared write on a read-only node: ${path}`);
     } catch (error) {
-      gaps.push(`只读审计失败：${error instanceof Error ? error.message : String(error)}`);
+      gaps.push(`Read-only audit failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return gaps;
@@ -450,7 +450,7 @@ function requirementGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext1
   const gaps: string[] = [];
   if (keys.length === 0) {
     for (const range of ranges) {
-      gaps.push(`缺少字数证据：用户要求 ${formatRange(range)} 个中文字符，但交卷没有给出输出字数`);
+      gaps.push(`Missing word-count evidence: the user required ${formatRange(range)} Chinese characters, but the report gave no output word count`);
     }
     return gaps;
   }
@@ -458,7 +458,7 @@ function requirementGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext1
   const observed = keys.flatMap((key) => countsIn(facts[key]).map((value) => ({ key, value })));
   if (observed.length === 0) {
     for (const range of ranges) {
-      gaps.push(`缺少字数证据：用户要求 ${formatRange(range)} 个中文字符，但计数不可解析`);
+      gaps.push(`Missing word-count evidence: the user required ${formatRange(range)} Chinese characters, but the count is unparseable`);
     }
     return gaps;
   }
@@ -467,7 +467,7 @@ function requirementGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext1
     const bad = observed.filter((item) => item.value < range.min || item.value > range.max);
     if (bad.length > 0) {
       gaps.push(
-        `字数不符：用户要求 ${formatRange(range)} 个中文字符，交卷报告为 ${bad
+        `Word count mismatch: the user required ${formatRange(range)} Chinese characters, but the report says ${bad
           .map((item) => `${item.key}=${item.value}`)
           .join(' / ')}`,
       );
@@ -478,12 +478,12 @@ function requirementGaps(node: WorkNode, report: NodeReport, ctx: VerifyContext1
 
 export function verifyNode(node: WorkNode, report: NodeReport | null, ctx: VerifyContext10): VerifyOutcome {
   if (!report) {
-    return { passed: false, checks: [], gaps: ['没有交卷'], evidenceOk: false };
+    return { passed: false, checks: [], gaps: ['No report submitted'], evidenceOk: false };
   }
 
   const own = typedChecks(node, ctx.cwd);
   const gaps: string[] = [];
-  if (report.status !== 'done') gaps.push(`交卷状态不是 done（${report.status}）`);
+  if (report.status !== 'done') gaps.push(`Report status is not done (${report.status})`);
   gaps.push(...acceptanceGaps(node, report, own));
   gaps.push(...artifactGaps(node, report, ctx));
   gaps.push(...deliverableGaps(node, ctx));

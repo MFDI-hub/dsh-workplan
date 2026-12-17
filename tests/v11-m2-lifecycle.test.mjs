@@ -64,7 +64,7 @@ test('M2 template plan instantiates deterministically with zero planner calls', 
   const decision = await service.planTask({
     sessionId: 'session-root',
     agent,
-    task: '请为团队搭建一个发布流程',
+    task: 'Please set up a release process for the team',
     mode: 'force',
     templateId: 'quick-3phase',
   })
@@ -78,9 +78,9 @@ test('M2 template plan instantiates deterministically with zero planner calls', 
   assert.equal(plan.phases[2].exitGate, 'approve')
   assert.equal(plan.nodes.length, 1)
   assert.equal(plan.nodes[0].phaseId, 'implementation')
-  assert.ok(plan.nodes[0].goal.includes('请为团队搭建一个发布流程'))
-  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('任务规划器')).length, 0)
-  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('任务理解与需求澄清专家')).length, 0)
+  assert.ok(plan.nodes[0].goal.includes('Please set up a release process for the team'))
+  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('Task Planner')).length, 0)
+  assert.equal(ctx.prompts.filter((prompt) => prompt.includes('Task Understanding and Requirements Clarification Expert')).length, 0)
   assert.equal(service.templates().some((item) => item.id === 'quick-3phase'), true)
 })
 
@@ -89,7 +89,7 @@ test('M2 phase gate pauses, checklist blocks approval, edit + approve completes'
   const decision = await service.planTask({
     sessionId: 'session-root',
     agent,
-    task: '写一份完整的发布流程报告',
+    task: 'Write a complete release process report',
     mode: 'force',
     templateId: 'quick-3phase',
   })
@@ -102,7 +102,7 @@ test('M2 phase gate pauses, checklist blocks approval, edit + approve completes'
 
   const blocked = await service.control({ sessionId: 'session-root', planId, agent, action: 'approve', decidedBy: 'ui' })
   assert.equal(blocked.ok, false)
-  assert.match(blocked.note, /清单/)
+  assert.match(blocked.note, /checklist/i)
 
   const revision = service.store.load(planId).revision
   const edited = await service.edit({
@@ -134,13 +134,13 @@ test('M2 template id unknown is rejected without creating a plan', async () => {
   const { service, agent } = setup(planPayload(), {})
   const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'x', mode: 'force', templateId: 'no-such-template' })
   assert.equal(decision.decision, 'skip')
-  assert.match(decision.note, /模板不存在/)
+  assert.match(decision.note, /Template not found/i)
   assert.equal(service.currentPlanId('session-root'), null)
 })
 
 test('M2 save current plan as a user template and load it back', async () => {
   const { service, agent } = setup(planPayload(), {})
-  const decision = await service.planTask({ sessionId: 'session-root', agent, task: '保存模板测试', mode: 'force' })
+  const decision = await service.planTask({ sessionId: 'session-root', agent, task: 'Save-template test', mode: 'force' })
   const planId = decision.plan.planId
   const saved = service.saveTemplateFromPlan(planId, 'M1 Lifecycle Test Template')
   assert.equal(saved.ok, true)

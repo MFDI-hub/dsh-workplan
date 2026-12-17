@@ -1,12 +1,12 @@
-// 11.4.0 五大通用革新与信息守恒专项回归测试（覆盖文本/报告类与多模块 TypeScript 代码工程类复杂任务）：
-//   T1: 数据流自动拓扑编译器（跨包 dependsOn + 包内车道 dependsOnLanes + 终稿孤立成果自动连线，彻底防抢跑）
-//   T2: 「从零开始」意图识别、用户显式路径提取与物理隔离沙盒路径原子重写（保留终稿与用户点名文件）
-//   T3: DSH tools.guard 单调防偷看门禁（拦截 read/glob/grep/bash 偷看历史旧文件，放行沙盒/点名/新建与非从零任务）
-//   T4: 交付物时间戳防陈旧（mtimeMs）与子代理手填 artifact.bytes 自动校准防误杀
-//   T5: 0-Token 全链路 ArtifactManifest 提取（HTML/JSON/CSV/Markdown/TypeScript 导出与导入）并自动注入下游与终审
-//   T6: 分层整篇抽样去重（Stratified Whole-Doc Digest）＋ 终稿强制跨产物信息守恒审稿与热返修补齐
-//   T7: 父包 covers 自动汇总并行车道需求覆盖，消除无意义纯文本空检查倾倒至终稿
-//   T8: JSON 归并自动补全 sources / as_of 元数据 ＋ 归并返修成功干净摘要
+// 11.4.0 Regression test for five general innovations and information conservation (covers text/report tasks and multi-module TypeScript code engineering tasks):
+//   T1: Automatic data-flow topology compiler (cross-package dependsOn + in-package lane dependsOnLanes + auto-linking of isolated final deliverables, preventing premature runs)
+//   T2: "Start from scratch" intent detection, user-referenced path extraction, and atomic path rewriting in the physically isolated sandbox (preserving the final deliverable and user-referenced files)
+//   T3: DSH tools.guard monotonic anti-peeking gate (blocks read/glob/grep/bash from peeking at legacy files; allows sandbox/user-referenced/new files and non-fresh-start tasks)
+//   T4: Deliverable timestamp staleness protection (mtimeMs) and automatic calibration of subagent-supplied artifact.bytes to avoid false failures
+//   T5: 0-token end-to-end ArtifactManifest extraction (HTML/JSON/CSV/Markdown/TypeScript exports and imports), auto-injected into downstream briefs and final review
+//   T6: Stratified whole-document sampling and deduplication + mandatory cross-artifact information-conservation review of final deliverables with hot repair
+//   T7: Parent-package covers auto-roll up parallel lane requirement coverage, eliminating pointless plain-text empty checks dumped into the final deliverable
+//   T8: JSON merge auto-fills sources / as_of metadata + clean summary after successful merge repair
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,20 +28,20 @@ import { fakeCtx, makeAgent, planPayload } from './v11-helpers.mjs';
 
 function pkgDraft(overrides = {}) {
   return {
-    title: '默认包',
-    goal: '完成目标',
+    title: 'Default package',
+    goal: 'Complete the goal',
     inputs: [],
     deliverable: 'out/default.txt',
-    acceptance: [{ id: '', text: '交付物存在' }],
+    acceptance: [{ id: '', text: 'Deliverable exists' }],
     quality: [],
     readOnly: false,
     workload: 'medium',
     taskKind: 'mixed',
     difficulty: 3,
     effort: 'medium',
-    effortReason: '标准中等难度',
+    effortReason: 'Standard medium difficulty',
     covers: [],
-    steps: ['执行', '核验'],
+    steps: ['Execute', 'Verify'],
     dependsOn: [],
     mergeCovers: [],
     lanes: [],
@@ -52,20 +52,20 @@ function pkgDraft(overrides = {}) {
 
 function laneDraft(overrides = {}) {
   return {
-    title: '默认车道',
-    goal: '完成切片',
+    title: 'Default lane',
+    goal: 'Complete the slice',
     inputs: [],
     deliverable: 'out/lane.txt',
-    acceptance: [{ id: '', text: '切片存在' }],
+    acceptance: [{ id: '', text: 'Slice exists' }],
     quality: [],
     readOnly: false,
     workload: 'small',
     taskKind: 'mixed',
     difficulty: 2,
     effort: 'low',
-    effortReason: '单路切片',
+    effortReason: 'Single-lane slice',
     covers: [],
-    steps: ['处理'],
+    steps: ['Process'],
     dependsOnLanes: [],
     ...overrides,
   };
@@ -74,8 +74,8 @@ function laneDraft(overrides = {}) {
 function makeReport(deliverable, bytes, extra = {}) {
   return {
     status: 'done',
-    summary: '已完成并写出产物',
-    checks: [{ id: 'A1', criterion: '产物存在', result: 'pass', evidence: 'verified' }],
+    summary: 'Completed and wrote the deliverable',
+    checks: [{ id: 'A1', criterion: 'Deliverable exists', result: 'pass', evidence: 'verified' }],
     artifacts: deliverable ? [{ path: deliverable, bytes, sha256: null }] : [],
     commands: [],
     openQuestions: [],
@@ -85,39 +85,39 @@ function makeReport(deliverable, bytes, extra = {}) {
   };
 }
 
-test('T1 通用数据流自动拓扑编译器：大模型全留 dependsOn=[] 时自动连线防终稿抢跑（文档产线 + TS 代码产线）', () => {
-  // A) 5 阶段多格式研究/报告产线（复现 P5 漏填 dependsOn 导致第 0 秒抢跑根因）
+test('T1 Generic automatic data-flow topology compiler: auto-links when the model leaves dependsOn=[] everywhere, preventing premature final-deliverable runs (document pipeline + TS code pipeline)', () => {
+  // A) Five-stage multi-format research/report pipeline (reproduces the root cause where P5 left dependsOn empty and started prematurely at second 0)
   const reportPlan = createPlan10({
-    task: '从零研究数据并写最终网页报告',
+    task: 'Research data from scratch and write the final web report',
     sessionId: 's-t1-a',
     cwd: '/tmp/wp-t1-a',
-    triage: { complex: true, reason: '多阶段产线' },
+    triage: { complex: true, reason: 'Multi-stage pipeline' },
     requirements: [
-      { id: 'R1', text: '底稿与事实数据' },
-      { id: 'R2', text: '近期新闻事件' },
-      { id: 'R3', text: '综合测算' },
-      { id: 'R4', text: '通俗文稿' },
-      { id: 'R5', text: '最终网页报告' },
+      { id: 'R1', text: 'Source draft and factual data' },
+      { id: 'R2', text: 'Recent news events' },
+      { id: 'R3', text: 'Synthesis calculation' },
+      { id: 'R4', text: 'Plain-language write-up' },
+      { id: 'R5', text: 'Final web report' },
     ],
     packages: [
-      pkgDraft({ title: '底稿校验', deliverable: 'data/facts.json', covers: ['R1'], dependsOn: [] }),
-      pkgDraft({ title: '新闻补充', deliverable: 'data/news.json', covers: ['R2'], dependsOn: [] }),
+      pkgDraft({ title: 'Source verification', deliverable: 'data/facts.json', covers: ['R1'], dependsOn: [] }),
+      pkgDraft({ title: 'News supplement', deliverable: 'data/news.json', covers: ['R2'], dependsOn: [] }),
       pkgDraft({
-        title: '三情景测算',
+        title: 'Three-scenario calculation',
         inputs: ['data/facts.json', 'data/news.json'],
         deliverable: 'data/calc.json',
         covers: ['R3'],
         dependsOn: [],
       }),
       pkgDraft({
-        title: '报告文案撰写',
+        title: 'Report copywriting',
         inputs: ['data/calc.json'],
         deliverable: 'src/copy.md',
         covers: ['R4'],
         dependsOn: [],
       }),
       pkgDraft({
-        title: '最终页面组装',
+        title: 'Final page assembly',
         inputs: ['data/calc.json', 'src/copy.md'],
         deliverable: 'out/final.html',
         covers: ['R5'],
@@ -126,11 +126,11 @@ test('T1 通用数据流自动拓扑编译器：大模型全留 dependsOn=[] 时
     ],
   });
 
-  const p1 = reportPlan.nodes.find((n) => n.title === '底稿校验');
-  const p2 = reportPlan.nodes.find((n) => n.title === '新闻补充');
-  const p3 = reportPlan.nodes.find((n) => n.title === '三情景测算');
-  const p4 = reportPlan.nodes.find((n) => n.title === '报告文案撰写');
-  const p5 = reportPlan.nodes.find((n) => n.title === '最终页面组装');
+  const p1 = reportPlan.nodes.find((n) => n.title === 'Source verification');
+  const p2 = reportPlan.nodes.find((n) => n.title === 'News supplement');
+  const p3 = reportPlan.nodes.find((n) => n.title === 'Three-scenario calculation');
+  const p4 = reportPlan.nodes.find((n) => n.title === 'Report copywriting');
+  const p5 = reportPlan.nodes.find((n) => n.title === 'Final page assembly');
 
   assert.equal(ENGINE_VERSION, '11.5.0');
   assert.ok(p3.dependsOn.includes(p1.id));
@@ -138,38 +138,38 @@ test('T1 通用数据流自动拓扑编译器：大模型全留 dependsOn=[] 时
   assert.ok(p4.dependsOn.includes(p3.id));
   assert.ok(p5.dependsOn.includes(p3.id));
   assert.ok(p5.dependsOn.includes(p4.id));
-  // 孤立无下家的 P1/P2 也应经拓扑或汇节点受控；首波只能调度 P1 与 P2，绝不能让 P5 抢跑
+  // Isolated P1/P2 with no dependents are also controlled via topology or the sink; the first wave may only schedule P1 and P2 and must never let P5 run early
   const wave1Ids = readyNodes(reportPlan.nodes).map((n) => n.id).sort();
   assert.deepEqual(wave1Ids, [p1.id, p2.id].sort());
   assert.equal(wave1Ids.includes(p5.id), false);
 
-  // B) 多模块 TypeScript 代码研发产线（验证包内车道 RAW 自动连线 + 跨包连线）
+  // B) Multi-module TypeScript code development pipeline (verify automatic RAW lane linking within a package + cross-package linking)
   const codePlan = createPlan10({
-    task: '开发缓存模块并编写测试',
+    task: 'Develop a cache module and write tests',
     sessionId: 's-t1-b',
     cwd: '/tmp/wp-t1-b',
-    triage: { complex: true, reason: '代码模块化研发' },
+    triage: { complex: true, reason: 'Modular code development' },
     requirements: [
-      { id: 'R1', text: '类型与核心实现' },
-      { id: 'R2', text: '单元测试' },
+      { id: 'R1', text: 'Types and core implementation' },
+      { id: 'R2', text: 'Unit tests' },
     ],
     packages: [
       pkgDraft({
-        title: '核心代码开发',
+        title: 'Core code development',
         deliverable: 'src/index.ts',
         taskKind: 'code',
         covers: ['R1'],
         dependsOn: [],
         lanes: [
           laneDraft({
-            title: '类型定义',
+            title: 'Type definitions',
             deliverable: 'src/cache-types.ts',
             taskKind: 'code',
             covers: ['R1'],
             dependsOnLanes: [],
           }),
           laneDraft({
-            title: '缓存实现',
+            title: 'Cache implementation',
             inputs: ['src/cache-types.ts'],
             deliverable: 'src/cache-store.ts',
             taskKind: 'code',
@@ -179,7 +179,7 @@ test('T1 通用数据流自动拓扑编译器：大模型全留 dependsOn=[] 时
         ],
       }),
       pkgDraft({
-        title: '集成测试套件',
+        title: 'Integration test suite',
         inputs: ['src/index.ts'],
         deliverable: 'tests/cache.test.ts',
         taskKind: 'verify',
@@ -191,75 +191,75 @@ test('T1 通用数据流自动拓扑编译器：大模型全留 dependsOn=[] 时
 
   const laneTypes = codePlan.nodes.find((n) => n.kind === 'lane' && n.deliverable === 'src/cache-types.ts');
   const laneImpl = codePlan.nodes.find((n) => n.kind === 'lane' && n.deliverable === 'src/cache-store.ts');
-  const pkgCore = codePlan.nodes.find((n) => n.kind === 'package' && n.title === '核心代码开发');
-  const pkgTest = codePlan.nodes.find((n) => n.kind === 'package' && n.title === '集成测试套件');
+  const pkgCore = codePlan.nodes.find((n) => n.kind === 'package' && n.title === 'Core code development');
+  const pkgTest = codePlan.nodes.find((n) => n.kind === 'package' && n.title === 'Integration test suite');
   assert.ok(laneImpl.dependsOn.includes(laneTypes.id));
   assert.ok(pkgTest.dependsOn.includes(pkgCore.id));
 });
 
-test('T2 从零开始意图判定（防问题文本误判）+ 路径抽取（过滤纯小数）+ 隔离沙盒路径重写', () => {
-  // 1) 问题含“推翻旧版”，用户选择“在旧版基础上继续改” -> 绝不能误触发 freshStart
-  const answeredContinue = '编写分析报告\n\n【用户已确认，必须逐条落实】\nA1. 是否推翻旧版完全从零开始？ → 在旧版基础上继续改';
+test('T2 "Start from scratch" intent detection (avoid misclassifying question text) + path extraction (filters pure decimals) + isolated sandbox path rewriting', () => {
+  // 1) The question mentions "start from scratch" but the user chooses to continue from the old version -> must never falsely trigger freshStart
+  const answeredContinue = 'Write an analysis report\n\n[User confirmed, implement each item]\nA1. Should we completely discard the old version and start over from zero? → Continue modifying based on existing version';
   assert.equal(
-    detectFreshStart(answeredContinue, [{ question: '是否推翻旧版完全从零开始？', answer: '在旧版基础上继续改' }]),
+    detectFreshStart(answeredContinue, [{ question: 'Should we completely discard the old version and start over from zero?', answer: 'Continue modifying based on existing version' }]),
     false,
   );
 
-  // 2) 用户回答“完全从零开始，不参考任何旧文件” -> 准确触发 freshStart
+  // 2) The user answers "start completely from scratch and do not reference any old files" -> freshStart triggers accurately
   assert.equal(
-    detectFreshStart('写个总结', [{ question: '旧文件如何处理？', answer: '完全从零开始，不参考任何历史旧文件' }]),
+    detectFreshStart('Write a summary', [{ question: 'What should we do with old files?', answer: 'Start completely from scratch and do not reference any old files' }]),
     true,
   );
 
-  // 3) 抽取用户显式输入路径：保留真实文件，过滤小数 14.35
-  const refs = extractUserReferencedPaths('请按 14.35 元参考价，只读取 data/notes.md 和 src/schema.ts，生成 out/final_report.html。');
+  // 3) Extract user-referenced input paths: keep real files and filter out the decimal 14.35
+  const refs = extractUserReferencedPaths('Use 14.35 yuan as the reference price; read only data/notes.md and src/schema.ts, and generate out/final_report.html.');
   assert.deepEqual(refs.sort(), ['data/notes.md', 'out/final_report.html', 'src/schema.ts'].sort());
 
-  // 4) applyFreshStartSandbox：中间产物即便在任务文本里提过，只要有下游消费仍迁入 .workplan-runs/<planId>/，终稿 out/final_report.html 与用户点名可读输入保留原路径
+  // 4) applyFreshStartSandbox: even when intermediate artifacts are mentioned in the task text, they still move into .workplan-runs/<planId>/ if consumed downstream; the final out/final_report.html and user-referenced readable inputs keep their original paths
   const sandboxPlan = createPlan10({
     planId: 'wp-sandbox-001',
-    task: '完全从零开始，只读 data/notes.md，经 data/calc.json 最终输出 out/final_report.html',
+    task: 'Start completely from scratch; read only data/notes.md and produce out/final_report.html as the final output through data/calc.json',
     sessionId: 's-t2',
     cwd: '/tmp/wp-t2',
     freshStart: true,
     userReferencedPaths: ['data/notes.md', 'data/calc.json', 'out/final_report.html'],
-    triage: { complex: true, reason: '多步测试' },
+    triage: { complex: true, reason: 'Multi-step test' },
     requirements: [
-      { id: 'R1', text: '事实抽取' },
-      { id: 'R2', text: '终稿渲染' },
+      { id: 'R1', text: 'Fact extraction' },
+      { id: 'R2', text: 'Final-deliverable rendering' },
     ],
     packages: [
       pkgDraft({
-        title: '中间清洗',
+        title: 'Intermediate cleanup',
         inputs: ['data/notes.md'],
         deliverable: 'data/calc.json',
         covers: ['R1'],
-        goal: '读 data/notes.md 生成 data/calc.json（注意勿改 14.35 版本号）',
-        acceptance: [{ id: '', text: '生成计算结果', check: { kind: 'file', path: 'data/calc.json', minBytes: 10 } }],
+        goal: 'Read data/notes.md to generate data/calc.json (do not change the 14.35 version number)',
+        acceptance: [{ id: '', text: 'Generate calculation results', check: { kind: 'file', path: 'data/calc.json', minBytes: 10 } }],
       }),
       pkgDraft({
-        title: '终稿渲染',
+        title: 'Final-deliverable rendering',
         inputs: ['data/calc.json'],
         deliverable: 'out/final_report.html',
         covers: ['R2'],
         dependsOn: [1],
-        goal: '读取 data/calc.json 产出 out/final_report.html',
-        acceptance: [{ id: '', text: '终稿文件存在', check: { kind: 'file', path: 'out/final_report.html', minBytes: 20 } }],
+        goal: 'Read data/calc.json and produce out/final_report.html',
+        acceptance: [{ id: '', text: 'Final deliverable exists', check: { kind: 'file', path: 'out/final_report.html', minBytes: 20 } }],
       }),
     ],
   });
 
   assert.equal(sandboxPlan.runDir, '.workplan-runs/wp-sandbox-001');
-  const pMid = sandboxPlan.nodes.find((n) => n.title === '中间清洗');
-  const pEnd = sandboxPlan.nodes.find((n) => n.title === '终稿渲染');
+  const pMid = sandboxPlan.nodes.find((n) => n.title === 'Intermediate cleanup');
+  const pEnd = sandboxPlan.nodes.find((n) => n.title === 'Final-deliverable rendering');
   assert.equal(pMid.deliverable, '.workplan-runs/wp-sandbox-001/data/calc.json');
-  assert.deepEqual(pMid.inputs, ['data/notes.md']); // 用户显式点名文件保持原样
-  assert.equal(pEnd.deliverable, 'out/final_report.html'); // 终稿留在用户期望目录
+  assert.deepEqual(pMid.inputs, ['data/notes.md']); // User-referenced files keep their original paths
+  assert.equal(pEnd.deliverable, 'out/final_report.html'); // The final deliverable stays in the user's expected directory
   assert.deepEqual(pEnd.inputs, ['.workplan-runs/wp-sandbox-001/data/calc.json']);
   assert.ok(pEnd.goal.includes('.workplan-runs/wp-sandbox-001/data/calc.json'));
 });
 
-test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫描，放行沙盒/点名/新建与非从零任务', async () => {
+test('T3 DSH tools.guard monotonic anti-peeking gate: blocks scanning legacy files/directories; allows sandbox/user-referenced/new files and non-fresh-start tasks', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp114-guard-'));
   try {
     mkdirSync(join(cwd, 'data'), { recursive: true });
@@ -269,9 +269,9 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
     const userNote = join(cwd, 'data/notes.md');
     writeFileSync(oldBaseline, '{"trap":999999}\n', 'utf8');
     writeFileSync(oldReport, '<html>OLD_REPORT_999999</html>\n', 'utf8');
-    writeFileSync(userNote, '# 用户白名单输入\n最新口径 2026-12-13\n', 'utf8');
+    writeFileSync(userNote, '# User whitelist input\nLatest scope 2026-12-13\n', 'utf8');
 
-    // 将 old_baseline.json 与 old out/final_report.html 设成昨天时间戳
+    // Set old_baseline.json and the old out/final_report.html to yesterday's timestamp
     const yesterday = new Date(Date.now() - 86_400_000);
     utimesSync(oldBaseline, yesterday, yesterday);
     utimesSync(oldReport, yesterday, yesterday);
@@ -281,21 +281,21 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
     const customPlanJson = planPayload({
       packages: [
         {
-          title: '从零直出终稿',
-          goal: '读取 data/notes.md 并写出全新 out/final_report.html',
+          title: 'Final deliverable directly from scratch',
+          goal: 'Read data/notes.md and write a brand-new out/final_report.html',
           deliverable: 'out/final_report.html',
           readOnly: false,
           taskKind: 'doc',
           workload: 'medium',
           difficulty: 3,
           effort: 'medium',
-          effortWhy: '汇总输出',
+          effortWhy: 'Summary output',
           covers: ['R1'],
           mergeCovers: [],
           inputs: ['data/notes.md'],
-          acceptance: [{ text: '终稿存在', check: { kind: 'file', path: 'out/final_report.html', minBytes: 10 } }],
+          acceptance: [{ text: 'Final deliverable exists', check: { kind: 'file', path: 'out/final_report.html', minBytes: 10 } }],
           quality: [],
-          steps: ['生成终稿'],
+          steps: ['Generate the final deliverable'],
           dependsOn: [],
           lanes: [],
         },
@@ -329,19 +329,19 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
       writeFileSync(join(cwd, sandboxRel), '{"fresh":true}\n', 'utf8');
       guardResults.readSandbox = guardFn({ name: 'read', arguments: { file_path: sandboxRel }, agent: childAgent });
 
-      // 写出全新终稿后，再读该终稿应当被放行
+      // After writing a brand-new final deliverable, reading it should be allowed
       const outAbs = join(cwd, 'out/final_report.html');
       writeFileSync(outAbs, '<html>FRESH_NEW_REPORT_2026-12-13</html>\n', 'utf8');
       guardResults.readFreshDeliverableAfterWrite = guardFn({ name: 'read', arguments: { file_path: 'out/final_report.html' }, agent: childAgent });
 
-      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? '';
+      const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ?([A-F0-9]+)/.exec(brief)?.[1] ?? '';
       return {
         output: [
           {
             type: 'text',
             text: JSON.stringify({
               status: 'done',
-              summary: '已从零写出全新报告',
+              summary: 'Wrote a brand-new report from scratch',
               checks: [{ id: 'A1', result: 'pass', evidence: 'fresh write' }],
               artifacts: [{ path: 'out/final_report.html', bytes: statSync(outAbs).size, sha256: null }],
               commands: [],
@@ -386,7 +386,7 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
     const planRes = await service.planTask({
       sessionId: 'session-root',
       agent,
-      task: '完全从零开始，不参考任何历史旧文件，仅读取 data/notes.md 并生成 out/final_report.html',
+      task: 'Start completely from scratch; do not reference any old files; read only data/notes.md and generate out/final_report.html',
       mode: 'force',
     });
     assert.equal(planRes.decision, 'plan');
@@ -396,22 +396,22 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
     const runRes = await service.runPlanFor({ sessionId: 'session-root', planId: createdPlanId, agent, mode: 'wait' });
     assert.equal(runRes.state, 'done');
 
-    assert.match(String(guardResults.readOldData), /隔离门禁拦截/);
-    assert.match(String(guardResults.readOldDeliverableBeforeWrite), /隔离门禁拦截/);
-    assert.match(String(guardResults.globRoot), /隔离门禁拦截/);
-    assert.match(String(guardResults.grepOldDir), /隔离门禁拦截/);
-    assert.match(String(guardResults.bashCatOld), /隔离门禁拦截/);
-    assert.match(String(guardResults.bashLs), /隔离门禁拦截/);
+    assert.match(String(guardResults.readOldData), /Isolation gate blocked this call/);
+    assert.match(String(guardResults.readOldDeliverableBeforeWrite), /Isolation gate blocked this call/);
+    assert.match(String(guardResults.globRoot), /Isolation gate blocked this call/);
+    assert.match(String(guardResults.grepOldDir), /Isolation gate blocked this call/);
+    assert.match(String(guardResults.bashCatOld), /Isolation gate blocked this call/);
+    assert.match(String(guardResults.bashLs), /Isolation gate blocked this call/);
     assert.equal(guardResults.bashMkdir, undefined);
     assert.equal(guardResults.readUserRef, undefined);
     assert.equal(guardResults.readSandbox, undefined);
     assert.equal(guardResults.readFreshDeliverableAfterWrite, undefined);
 
-    // 非从零任务：门禁不应拦截读取 data/old_baseline.json
+    // Non-fresh-start task: the gate must not block reading data/old_baseline.json
     const planNormal = await service.planTask({
       sessionId: 'session-normal',
       agent: makeAgent(cwd),
-      task: '基于现有文件 data/old_baseline.json 生成一份新版汇总到 out/final_report.html',
+      task: 'Based on existing file data/old_baseline.json, generate a new summary to out/final_report.html',
       mode: 'force',
     });
     assert.equal(Boolean(planNormal.plan.freshStart), false);
@@ -420,12 +420,12 @@ test('T3 DSH tools.guard 单调防偷看门禁：拦截历史旧文件/目录扫
   }
 });
 
-test('T4 核验防陈旧与容错：freshStart 拦截未重写的历史旧文件 + 子代理手填错误 bytes 自动校准不误杀', () => {
+test('T4 Verification staleness protection and tolerance: freshStart rejects stale files that were not rewritten + automatically calibrates a wrong subagent-supplied bytes value without false failure', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp114-verify-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
     const target = join(cwd, 'out/report.html');
-    const content = '<html><body><h1>New Fresh Content</h1><p>足以通过最小体积校验的正文内容</p></body></html>';
+    const content = '<html><body><h1>New Fresh Content</h1><p>Body text sufficient to pass the minimum size check</p></body></html>';
     writeFileSync(target, content, 'utf8');
     const realBytes = statSync(target).size;
 
@@ -437,11 +437,11 @@ test('T4 核验防陈旧与容错：freshStart 拦截未重写的历史旧文件
       id: 'P1',
       kind: 'package',
       parentId: null,
-      title: '生成终稿',
-      goal: '写出终稿',
+      title: 'Generate final deliverable',
+      goal: 'Write the final deliverable',
       inputs: [],
       deliverable: 'out/report.html',
-      acceptance: [{ id: 'A1', text: '存在', check: { kind: 'file', path: 'out/report.html', minBytes: 20 } }],
+      acceptance: [{ id: 'A1', text: 'Exists', check: { kind: 'file', path: 'out/report.html', minBytes: 20 } }],
       quality: [],
       dependsOn: [],
       readOnly: false,
@@ -463,16 +463,16 @@ test('T4 核验防陈旧与容错：freshStart 拦截未重写的历史旧文件
       nonce: 'N1',
     };
 
-    // 1) 未覆盖重写时，mtimeMs 为昨天 -> 被 freshStart 时间戳卡点拒收
+    // 1) Without an overwrite, mtimeMs is yesterday -> rejected by the freshStart timestamp gate
     const staleVerdict = verifyNode(node, makeReport('out/report.html', realBytes), {
       cwd,
       freshStart: true,
       planCreatedAt,
     });
     assert.equal(staleVerdict.passed, false);
-    assert.ok(staleVerdict.gaps.some((g) => g.includes('历史旧文件')));
+    assert.ok(staleVerdict.gaps.some((g) => g.includes('stale file')));
 
-    // 2) 新鲜覆写且子代理手填错误 bytes=12 -> 自动校准为磁盘真实字节数并放行
+    // 2) Freshly overwritten, with the subagent wrongly reporting bytes=12 -> auto-calibrated to the real on-disk byte count and allowed
     const nowTime = new Date(planCreatedAt + 500);
     utimesSync(target, nowTime, nowTime);
     const wrongByteReport = makeReport('out/report.html', 12);
@@ -488,7 +488,7 @@ test('T4 核验防陈旧与容错：freshStart 拦截未重写的历史旧文件
   }
 });
 
-test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScript）并自动注入下游 brief 与终审', async () => {
+test('T5 0-token ArtifactManifest extraction across all formats (HTML/JSON/CSV/Markdown/TypeScript) and automatic injection into downstream briefs and final review', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp114-manifest-'));
   try {
     mkdirSync(join(cwd, 'src'), { recursive: true });
@@ -509,62 +509,62 @@ test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScri
       'utf8',
     );
 
-    const tsNode = { id: 'P1', kind: 'package', title: '缓存源码', deliverable: 'src/cache.ts', parentId: null, goal: '', inputs: [], acceptance: [], quality: [], dependsOn: [], readOnly: false, workload: 'small', taskKind: 'code', steps: [], effort: 'low', effortReason: '', effortSource: 'model', budget: { maxTokens: 1, reserveTokens: 0, reserved: 0, used: 0, estimated: 0, requests: 0, cacheRead: 0, cacheWrite: 0 }, state: 'done', attempts: 1, repairs: 0, startedAt: 1, finishedAt: 2, report: null, verify: null, failure: null, nonce: 'A' };
+    const tsNode = { id: 'P1', kind: 'package', title: 'Cache source code', deliverable: 'src/cache.ts', parentId: null, goal: '', inputs: [], acceptance: [], quality: [], dependsOn: [], readOnly: false, workload: 'small', taskKind: 'code', steps: [], effort: 'low', effortReason: '', effortSource: 'model', budget: { maxTokens: 1, reserveTokens: 0, reserved: 0, used: 0, estimated: 0, requests: 0, cacheRead: 0, cacheWrite: 0 }, state: 'done', attempts: 1, repairs: 0, startedAt: 1, finishedAt: 2, report: null, verify: null, failure: null, nonce: 'A' };
     const tsManifest = extractArtifactManifest(tsNode, makeReport('src/cache.ts', 180), cwd);
     assert.equal(tsManifest.kind, 'code');
     assert.ok(tsManifest.headings.some((h) => h.includes('CacheEntry')));
     assert.ok(tsManifest.headings.some((h) => h.includes('createCacheStore')));
-    assert.ok(tsManifest.keyMetrics.some((m) => m.includes('代码行=4')));
+    assert.ok(tsManifest.keyMetrics.some((m) => m.includes('codeLines=4')));
 
-    const jsonNode = { ...tsNode, id: 'P2', title: '新闻事件表', deliverable: 'data/events.json', taskKind: 'data' };
+    const jsonNode = { ...tsNode, id: 'P2', title: 'News events table', deliverable: 'data/events.json', taskKind: 'data' };
     const jsonManifest = extractArtifactManifest(jsonNode, makeReport('data/events.json', 80), cwd);
     assert.equal(jsonManifest.kind, 'json');
     assert.deepEqual(jsonManifest.topKeys, ['as_of', 'items']);
     assert.equal(jsonManifest.itemCount, 2);
     assert.ok(jsonManifest.dates.includes('2026-12-13'));
 
-    // 全流程验证：P1 完成后自动提取 manifest，P2（终稿汇节点）的 brief 与 judge prompt 均自动收到上游清单
+    // Full-flow check: after P1 completes, its manifest is extracted automatically; both the brief and judge prompt for P2 (the final convergence node) receive the upstream list
     const planJson = planPayload({
       requirements: [
-        { id: 'R1', text: '生成最新新闻 JSON' },
-        { id: 'R2', text: '汇总并引用最新日期' },
+        { id: 'R1', text: 'Generate the latest news JSON' },
+        { id: 'R2', text: 'Summarize and cite the latest date' },
       ],
       packages: [
         {
-          title: '采集新闻数据',
-          goal: '产出 data/news_fresh.json',
+          title: 'Collect news data',
+          goal: 'Produce data/news_fresh.json',
           deliverable: 'data/news_fresh.json',
           readOnly: false,
           taskKind: 'data',
           workload: 'small',
           difficulty: 2,
           effort: 'low',
-          effortWhy: '单路采集',
+          effortWhy: 'Single-source collection',
           covers: ['R1'],
           mergeCovers: [],
           inputs: [],
-          acceptance: [{ text: '文件存在', check: { kind: 'file', path: 'data/news_fresh.json', minBytes: 10 } }],
+          acceptance: [{ text: 'File exists', check: { kind: 'file', path: 'data/news_fresh.json', minBytes: 10 } }],
           quality: [],
-          steps: ['写出'],
+          steps: ['Write the output'],
           dependsOn: [],
           lanes: [],
         },
         {
-          title: '终稿合成',
-          goal: '合成 out/summary.html',
+          title: 'Final draft synthesis',
+          goal: 'Synthesize out/summary.html',
           deliverable: 'out/summary.html',
           readOnly: false,
           taskKind: 'doc',
           workload: 'medium',
           difficulty: 3,
           effort: 'high',
-          effortWhy: '终稿综合',
+          effortWhy: 'Final synthesis',
           covers: ['R2'],
           mergeCovers: [],
           inputs: ['data/news_fresh.json'],
-          acceptance: [{ text: '网页存在', check: { kind: 'file', path: 'out/summary.html', minBytes: 10 } }],
+          acceptance: [{ text: 'Web page exists', check: { kind: 'file', path: 'out/summary.html', minBytes: 10 } }],
           quality: [],
-          steps: ['汇总'],
+          steps: ['Summarize'],
           dependsOn: [1],
           lanes: [],
         },
@@ -574,10 +574,10 @@ test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScri
     const ctx = fakeCtx(cwd, {
       planJson,
       subagent: async (brief) => {
-        const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? '';
-        if (brief.includes('【你的子任务】P1')) {
+        const nonce = /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ?([A-F0-9]+)/.exec(brief)?.[1] ?? '';
+        if (brief.includes('[Your Subtask] P1')) {
           const out = join(cwd, 'data/news_fresh.json');
-          writeFileSync(out, JSON.stringify({ as_of: '2026-12-13', events: ['12-10发布', '12-13最新进展'] }), 'utf8');
+          writeFileSync(out, JSON.stringify({ as_of: '2026-12-13', events: ['Released 12-10', 'Latest update 12-13'] }), 'utf8');
           return {
             output: [{ type: 'text', text: JSON.stringify({ ...makeReport('data/news_fresh.json', statSync(out).size), nonce }) }],
             stopReason: 'completed',
@@ -585,7 +585,7 @@ test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScri
         }
         const htmlOut = join(cwd, 'out/summary.html');
         mkdirSync(dirname(htmlOut), { recursive: true });
-        writeFileSync(htmlOut, '<html><body><h1>汇总</h1><p>覆盖 2026-12-13 最新进展。</p></body></html>', 'utf8');
+        writeFileSync(htmlOut, '<html><body><h1>Summary</h1><p>Covers the latest developments as of 2026-12-13.</p></body></html>', 'utf8');
         return {
           output: [{ type: 'text', text: JSON.stringify({ ...makeReport('out/summary.html', statSync(htmlOut).size), nonce }) }],
           stopReason: 'completed',
@@ -594,62 +594,62 @@ test('T5 0-Token ArtifactManifest 全域提取（HTML/JSON/CSV/Markdown/TypeScri
     });
     const service = apply(ctx, { storeDir: join(cwd, '.store'), planApproval: false });
     const agent = makeAgent(cwd);
-    const created = await service.planTask({ sessionId: 'session-root', agent, task: '分步汇总最新进展并产出终稿', mode: 'force' });
+    const created = await service.planTask({ sessionId: 'session-root', agent, task: 'Summarize the latest developments step by step and produce the final draft', mode: 'force' });
     const res = await service.runPlanFor({ sessionId: 'session-root', planId: created.plan.planId, agent, mode: 'wait' });
     assert.equal(res.state, 'done');
 
-    // 下游 P2 的简报含【前置依赖成果清单】，且独立评审提示含【上游新鲜成果总清单】
+    // The downstream P2 brief includes the upstream dependency results, and the independent review prompt includes the master list of fresh upstream results
     assert.equal(ctx.subagentRequests.length, 2);
     const p2Brief = ctx.subagentRequests[1].prompt[0].text;
-    assert.ok(p2Brief.includes('【前置依赖成果清单'));
+    assert.ok(p2Brief.includes('[Upstream dependency results'));
     assert.ok(p2Brief.includes('data/news_fresh.json'));
     assert.ok(p2Brief.includes('2026-12-13'));
 
-    const judgePrompts = ctx.prompts.filter((p) => p.includes('独立评审'));
-    assert.ok(judgePrompts.some((p) => p.includes('【上游新鲜成果总清单') && p.includes('2026-12-13')));
+    const judgePrompts = ctx.prompts.filter((p) => p.includes('independent reviewer'));
+    assert.ok(judgePrompts.some((p) => p.includes('[Master list of fresh upstream results') && p.includes('2026-12-13')));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('T6 分层整篇抽样去重（保留中段唯一最新章节）＋ 终稿强制信息守恒审稿打回并热返修补齐', async () => {
-  // 1) 制造含 80 条重复卡片模块 + 中段唯一最新事件 + 结尾核心结论的超长 HTML (> 6,500 字符)
+test('T6 Stratified whole-document sampling and dedup (keeps the unique latest chapter in the middle) + mandatory information-conservation review of the final deliverable sends it back and hot repair fills the gaps', async () => {
+  // 1) Build an extra-long HTML document (> 6,500 characters) with 80 repeated card modules + a unique latest event in the middle + the core conclusion at the end
   const repeatedCards = Array.from({ length: 80 }, (_, i) =>
-    `<div class="card"><h3>常规历史记录条目 #${i + 1}</h3><p>结构完全一致的常规巡检说明文本段落内容用于测试模板去重机制。</p></div>`,
+    `<div class="card"><h3>Routine historical record entry #${i + 1}</h3><p>Structurally identical routine inspection description paragraph used to test the template deduplication mechanism.</p></div>`,
   ).join('\n');
   const html = [
     '<!DOCTYPE html><html><body>',
-    '<h1>年度综合研究主报告</h1>',
-    '<section><h2>第一章：背景与基础设定</h2><p>起始基准设定与前置说明文本。</p></section>',
+    '<h1>Annual Comprehensive Research Master Report</h1>',
+    '<section><h2>Chapter 1: Background and Baseline Assumptions</h2><p>Starting baseline assumptions and preliminary explanatory text.</p></section>',
     repeatedCards,
-    '<section><h2>第五章：2026-12-13 突发重大公告复盘</h2><p>独家核心增量事件：2026-12-13 完成关键升级并发布新版指标 18.42%。</p></section>',
-    '<section><h2>终章：总体结论与可执行清单</h2><p>综合全篇各章节，最终给出确定性执行结论。</p></section>',
+    '<section><h2>Chapter 5: Review of the Major Breaking Announcement on 2026-12-13</h2><p>Exclusive core incremental event: the key upgrade was completed on 2026-12-13 and the new metric of 18.42% was published.</p></section>',
+    '<section><h2>Final Chapter: Overall Conclusions and Actionable Checklist</h2><p>Synthesizing all chapters above, this section gives the definitive execution conclusions.</p></section>',
     '</body></html>',
   ].join('\n');
   assert.ok(html.length > 6_500);
 
   const digest = stratifiedDocumentDigest('out/report.html', html, 6_000);
   assert.ok(digest.length <= 6_000);
-  assert.ok(digest.includes('同构序列块'));
-  assert.ok(digest.includes('2026-12-13 突发重大公告复盘'));
-  assert.ok(digest.includes('总体结论与可执行清单'));
+  assert.ok(digest.includes('isomorphic sequence blocks'));
+  assert.ok(digest.includes('Review of the Major Breaking Announcement on 2026-12-13'));
+  assert.ok(digest.includes('Overall Conclusions and Actionable Checklist'));
 
-  // 2) runPlan10：终稿汇节点哪怕 effort=low 仍强制走 judge；首次遗漏被裁判打回，第 2 次带着缺口热返修补齐后通过
+  // 2) runPlan10: the final convergence node is still forced through the judge even with effort=low; the first omission is rejected by the judge, and the second attempt hot-repairs the gaps and passes
   const cwd = mkdtempSync(join(tmpdir(), 'wp114-final-repair-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
     const plan = createPlan10({
-      task: '采集后汇总终稿',
+      task: 'Collect data and then summarize the final draft',
       sessionId: 's-t6',
       cwd,
       qualityMode: 'balanced',
       economyMode: false,
-      triage: { complex: true, reason: '测试终稿严审' },
-      requirements: [{ id: 'R1', text: '采集' }, { id: 'R2', text: '汇总' }],
+      triage: { complex: true, reason: 'Test strict final review' },
+      requirements: [{ id: 'R1', text: 'Collect' }, { id: 'R2', text: 'Summarize' }],
       packages: [
-        pkgDraft({ title: '采集上游', deliverable: 'out/up.json', covers: ['R1'], effort: 'low' }),
+        pkgDraft({ title: 'Collect upstream data', deliverable: 'out/up.json', covers: ['R1'], effort: 'low' }),
         pkgDraft({
-          title: '终稿汇编',
+          title: 'Final draft compilation',
           inputs: ['out/up.json'],
           deliverable: 'out/final.html',
           covers: ['R2'],
@@ -659,7 +659,7 @@ test('T6 分层整篇抽样去重（保留中段唯一最新章节）＋ 终稿�
       ],
     });
 
-    const p2Node = plan.nodes.find((n) => n.title === '终稿汇编');
+    const p2Node = plan.nodes.find((n) => n.title === 'Final draft compilation');
     let p2Attempts = 0;
     const judgeCalls = [];
 
@@ -678,16 +678,16 @@ test('T6 分层整篇抽样去重（保留中段唯一最新章节）＋ 终稿�
         async run(node, brief) {
           if (node.id === 'P1') {
             const p = join(cwd, 'out/up.json');
-            writeFileSync(p, JSON.stringify({ as_of: '2026-12-13', event: '关键升级' }), 'utf8');
+            writeFileSync(p, JSON.stringify({ as_of: '2026-12-13', event: 'Key upgrade' }), 'utf8');
             return { report: makeReport('out/up.json', statSync(p).size), usage: { inputTokens: 10, outputTokens: 10 } };
           }
           p2Attempts += 1;
           const p = join(cwd, 'out/final.html');
           if (p2Attempts === 1) {
-            writeFileSync(p, '<html><body><h1>终稿 v1（仅包含旧闻内容，未整合最新进展）</h1></body></html>', 'utf8');
+            writeFileSync(p, '<html><body><h1>Final draft v1 (contains only old news, does not integrate the latest developments)</h1></body></html>', 'utf8');
           } else {
             assert.ok(brief.includes('2026-12-13'));
-            writeFileSync(p, '<html><body><h1>终稿 v2</h1><p>已补齐 2026-12-13 关键升级。</p></body></html>', 'utf8');
+            writeFileSync(p, '<html><body><h1>Final draft v2</h1><p>The key 2026-12-13 upgrade has been added.</p></body></html>', 'utf8');
           }
           return { report: makeReport('out/final.html', statSync(p).size), usage: { inputTokens: 10, outputTokens: 10 } };
         },
@@ -702,11 +702,11 @@ test('T6 分层整篇抽样去重（保留中段唯一最新章节）＋ 终稿�
           if (!text.includes('2026-12-13')) {
             return {
               passed: false,
-              gaps: ['遗漏上游 out/up.json 中的 2026-12-13 关键升级事件'],
-              reason: '终稿遗漏上游关键新鲜内容',
+              gaps: ['The final draft omitted the key 2026-12-13 upgrade event from upstream out/up.json'],
+              reason: 'The final draft omitted key fresh upstream content',
             };
           }
-          return { passed: true, gaps: [], reason: '信息守恒通过' };
+          return { passed: true, gaps: [], reason: 'Information conservation passed' };
         },
       },
       merge: async (_m, pkg) => ({
@@ -726,32 +726,32 @@ test('T6 分层整篇抽样去重（保留中段唯一最新章节）＋ 终稿�
   }
 });
 
-test('T7 rollupPackageCovers 自动将并行车道 covers 汇总回父包，不再往终稿包倾倒空检查', () => {
+test('T7 rollupPackageCovers automatically rolls parallel lane covers back up to the parent package instead of dumping empty checks into the final package', () => {
   const plan = createPlan10({
-    task: '并行生成 10 份报告并做最终索引',
+    task: 'Generate 10 reports in parallel and build the final index',
     sessionId: 's-t7',
     cwd: '/tmp/wp-t7',
-    triage: { complex: true, reason: '多路并发' },
+    triage: { complex: true, reason: 'Multi-branch concurrency' },
     requirements: [
-      { id: 'R1', text: '子域一' },
-      { id: 'R2', text: '子域二' },
-      { id: 'R3', text: '子域三' },
-      { id: 'R4', text: '总览索引' },
+      { id: 'R1', text: 'Subdomain 1' },
+      { id: 'R2', text: 'Subdomain 2' },
+      { id: 'R3', text: 'Subdomain 3' },
+      { id: 'R4', text: 'Overview index' },
     ],
     packages: [
       pkgDraft({
-        title: '并发子模块',
+        title: 'Concurrent submodules',
         deliverable: 'out/modules.md',
-        covers: [], // 大模型常把 covers 只写在 lanes 上，父包留空
+        covers: [], // The model often writes covers only on lanes and leaves the parent package empty
         dependsOn: [],
         lanes: [
-          laneDraft({ title: '模块1', deliverable: 'out/m1.md', covers: ['R1'] }),
-          laneDraft({ title: '模块2', deliverable: 'out/m2.md', covers: ['R2'] }),
-          laneDraft({ title: '模块3', deliverable: 'out/m3.md', covers: ['R3'] }),
+          laneDraft({ title: 'Module 1', deliverable: 'out/m1.md', covers: ['R1'] }),
+          laneDraft({ title: 'Module 2', deliverable: 'out/m2.md', covers: ['R2'] }),
+          laneDraft({ title: 'Module 3', deliverable: 'out/m3.md', covers: ['R3'] }),
         ],
       }),
       pkgDraft({
-        title: '最终汇总索引',
+        title: 'Final summary index',
         inputs: ['out/modules.md'],
         deliverable: 'out/index.md',
         covers: ['R4'],
@@ -763,11 +763,11 @@ test('T7 rollupPackageCovers 自动将并行车道 covers 汇总回父包，不�
   const p1 = plan.nodes.find((n) => n.id === 'P1');
   const p2 = plan.nodes.find((n) => n.id === 'P2');
   assert.deepEqual([...p1.covers].sort(), ['R1', 'R2', 'R3']);
-  assert.equal(p2.acceptance.some((a) => a.text.includes('已落实：子域')), false);
-  assert.equal(plan.notes.some((n) => n.includes('模型漏覆盖')), false);
+  assert.equal(p2.acceptance.some((a) => a.text.includes('Implemented: Subdomain')), false);
+  assert.equal(plan.notes.some((n) => n.includes('The model missed')), false);
 });
 
-test('T8 0-Token JSON 归并自动补全 sources/as_of 元数据 ＋ 归并返修成功摘要不再残留“归并没有通过”前缀', async () => {
+test('T8 0-token JSON merge auto-fills sources/as_of metadata + a successful merge-repair summary no longer retains the "Merge did not pass" prefix', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp114-assemble-'));
   try {
     mkdirSync(join(cwd, 'lanes'), { recursive: true });
@@ -778,11 +778,11 @@ test('T8 0-Token JSON 归并自动补全 sources/as_of 元数据 ＋ 归并返�
       id: 'P1.M1',
       kind: 'merge',
       parentId: 'P1',
-      title: '汇总 JSON',
-      goal: '合并结果',
+      title: 'JSON summary',
+      goal: 'Merge results',
       inputs: ['L1.1', 'L1.2'],
       deliverable: 'out/bundle.json',
-      acceptance: [{ id: 'A1', text: '包含元字段', check: { kind: 'json_keys', path: 'out/bundle.json', keys: ['as_of', 'sources', 'score', 'rating'] } }],
+      acceptance: [{ id: 'A1', text: 'Contains metadata fields', check: { kind: 'json_keys', path: 'out/bundle.json', keys: ['as_of', 'sources', 'score', 'rating'] } }],
       quality: [],
       dependsOn: ['L1.1', 'L1.2'],
       readOnly: false,
@@ -820,28 +820,28 @@ test('T8 0-Token JSON 归并自动补全 sources/as_of 元数据 ＋ 归并返�
     assert.equal(mergedJson.as_of, '2026-12-13');
     assert.deepEqual(mergedJson.sources, ['lanes/a.json', 'lanes/b.json']);
 
-    // 校验 runMergeRepairPass 返修成功后的 summary 不残留 "归并没有通过：" 前缀
+    // Verify that the summary after a successful runMergeRepairPass no longer retains the "Merge did not pass:" prefix
     const repairPlan = createPlan10({
-      task: '并行后轻量返修汇总',
+      task: 'Lightweight repair summary after parallel work',
       sessionId: 's-t8-repair',
       cwd,
-      triage: { complex: true, reason: '并发归并' },
-      requirements: [{ id: 'R1', text: '汇总存在' }],
+      triage: { complex: true, reason: 'Concurrent merging' },
+      requirements: [{ id: 'R1', text: 'Summary exists' }],
       packages: [
         pkgDraft({
-          title: '并发任务',
+          title: 'Concurrent tasks',
           deliverable: 'out/repaired.md',
           covers: ['R1'],
           mergeCovers: ['R1'],
           lanes: [
-            laneDraft({ title: '路A', deliverable: 'lanes/r1.md', covers: ['R1'] }),
-            laneDraft({ title: '路B', deliverable: 'lanes/r2.md', covers: ['R1'] }),
+            laneDraft({ title: 'Lane A', deliverable: 'lanes/r1.md', covers: ['R1'] }),
+            laneDraft({ title: 'Lane B', deliverable: 'lanes/r2.md', covers: ['R1'] }),
           ],
         }),
       ],
     });
     const mergeNode = repairPlan.nodes.find((n) => n.kind === 'merge');
-    mergeNode.acceptance = [{ id: 'A1', text: '包含总标题', check: { kind: 'contains', path: 'out/repaired.md', text: '总标题' } }];
+    mergeNode.acceptance = [{ id: 'A1', text: 'Contains the main title', check: { kind: 'contains', path: 'out/repaired.md', text: 'Main title' } }];
 
     const repairSummary = await runPlan10(repairPlan, {
       ledger: new Ledger10(repairPlan),
@@ -851,12 +851,12 @@ test('T8 0-Token JSON 归并自动补全 sources/as_of 元数据 ＋ 归并返�
         async run(node) {
           if (node.kind === 'lane') {
             const p = join(cwd, node.deliverable);
-            writeFileSync(p, `片段 ${node.id}\n`, 'utf8');
+            writeFileSync(p, `Slice ${node.id}\n`, 'utf8');
             return { report: makeReport(node.deliverable, statSync(p).size), usage: { inputTokens: 1, outputTokens: 1 } };
           }
-          // 轻量归并返修路径写入修复后终稿
+          // The lightweight merge-repair path writes the repaired final deliverable
           const mp = join(cwd, mergeNode.deliverable);
-          writeFileSync(mp, '# 总标题\n已完成两路片段补齐整合。\n', 'utf8');
+          writeFileSync(mp, '# Main title\nBoth branch slices have been filled in and integrated.\n', 'utf8');
           return { report: makeReport(mergeNode.deliverable, statSync(mp).size), usage: { inputTokens: 1, outputTokens: 1 } };
         },
       },
@@ -865,19 +865,19 @@ test('T8 0-Token JSON 归并自动补全 sources/as_of 元数据 ＋ 归并返�
       },
       merge: async () => {
         const mp = join(cwd, mergeNode.deliverable);
-        writeFileSync(mp, '缺失标题的初版合并内容\n', 'utf8');
+        writeFileSync(mp, 'Initial merged content missing the title\n', 'utf8');
         return {
           ok: false,
           coverage: [{ id: 'R1', ok: true, evidence: 'ok' }],
           conflicts: [],
-          gaps: ['A1 包含总标题 未匹配'],
-          report: makeReport(mergeNode.deliverable, statSync(mp).size, { summary: '归并没有通过：缺失标题' }),
+          gaps: ['A1 Contains the main title did not match'],
+          report: makeReport(mergeNode.deliverable, statSync(mp).size, { summary: 'Merge did not pass: missing title' }),
         };
       },
     });
     assert.equal(repairSummary.state, 'done');
-    assert.equal(mergeNode.report.summary.startsWith('归并没有通过'), false);
-    assert.ok(mergeNode.report.summary.includes('已补齐并通过全部核验'));
+    assert.equal(mergeNode.report.summary.startsWith('Merge did not pass'), false);
+    assert.ok(mergeNode.report.summary.includes('passed all checks'));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

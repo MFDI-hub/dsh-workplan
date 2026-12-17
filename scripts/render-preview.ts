@@ -1,16 +1,20 @@
 /**
- * 生成「改前 / 改后」可视化预览（T8 取证材料）。
+ * Generate a "before / after" visual preview (T8 evidence material).
  *
- * 为什么需要它：自动化测试只能证明 DOM 属性与文本正确，不能证明「看起来醒目」。
- * 该脚本用与 `tests/*.test.ts` 完全相同的 React 桩把 `client.js` 真实渲染成 HTML，
- * 再把 `src/client.ts` 里的真实 CSS 抽出来，产出一个自包含 HTML（无外部请求、无 CDN、
- * 无第三方依赖），任何人双击即可在同一套样式下比较 1.4.3 与 1.5.0 的卡头。
+ * Why it exists: automated tests can only prove DOM attributes and text are correct,
+ * not that the result "looks prominent". This script uses the exact same React stub as
+ * `tests/*.test.ts` to really render `client.js` into HTML, then extracts the real CSS
+ * from `src/client.ts` and produces a self-contained HTML page (no external requests,
+ * no CDN, no third-party dependencies) so anyone can double-click it and compare the
+ * 1.4.3 and 1.5.0 card headers under the same styles.
  *
- * 约束（不得违反）：
- * 1. 数据全部来自真实渲染输出，脚本不手写任何进度数字；
- * 2. CSS 直接从 `src/client.ts` 抽取，如果抽取失败立即抛错，绝不回退到内置样式；
- * 3. DSH 设计 token（`--dsw-alias-*`）在插件里由宿主注入，这里显式给出一套浅色值，
- *    仅为让离线预览可读；它不改变插件在真实宿主里的取色。
+ * Constraints (must not violate):
+ * 1. All data comes from real render output; the script hand-writes no progress numbers;
+ * 2. CSS is extracted directly from `src/client.ts`; if extraction fails, throw immediately,
+ *    never fall back to built-in styles;
+ * 3. DSH design tokens (`--dsw-alias-*`) are injected by the host in the plugin; a set of
+ *    light-theme values is supplied explicitly here only so the offline preview is legible;
+ *    it does not change how the plugin picks colors in the real host.
  */
 import path from 'node:path'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
@@ -32,9 +36,9 @@ function stage(id: string, name: string, tasks: Array<[string, string]>): Stage 
   return {
     id,
     name,
-    goal: `${name}目标`,
-    checkpoint: `${name}检查点`,
-    subtasks: tasks.map(([tid, title]) => ({ id: tid, title, department: 'engineering', role: '工程师' })),
+    goal: `${name} goal`,
+    checkpoint: `${name} checkpoint`,
+    subtasks: tasks.map(([tid, title]) => ({ id: tid, title, department: 'engineering', role: 'Engineer' })),
   }
 }
 
@@ -52,7 +56,7 @@ function session(input: {
     createdAt: 1,
     updatedAt: Date.now(),
     departments: [],
-    taskUnderstanding: { deliverable: '一份可视化改造结果' },
+    taskUnderstanding: { deliverable: 'A visualization overhaul result' },
     contradictions: { primary: null, secondary: [], transformationConditions: [] },
     risks: [],
     verification: [],
@@ -62,21 +66,21 @@ function session(input: {
 }
 
 const zeroStages = [
-  stage('S1', '现状定位', [['T1', '定位插件源码'], ['T2', '整理澄清问题']]),
-  stage('S2', '方案设计', [['T3', '设计图表形态'], ['T4', '定义版本策略']]),
-  stage('S3', '实现与验证', [['T5', '实现图表渲染'], ['T6', '同步递增版本'], ['T7', '编写单元测试'], ['T8', '截取对比证据']]),
+  stage('S1', 'Current-state assessment', [['T1', 'Locate plugin source'], ['T2', 'Compile clarifying questions']]),
+  stage('S2', 'Design', [['T3', 'Design chart form'], ['T4', 'Define version strategy']]),
+  stage('S3', 'Implementation and verification', [['T5', 'Implement chart rendering'], ['T6', 'Bump version in sync'], ['T7', 'Write unit tests'], ['T8', 'Capture comparison evidence']]),
 ]
 
 const midStages = [
-  stage('S1', '现状定位', [['T1', '定位插件源码'], ['T2', '整理澄清问题']]),
-  stage('S2', '方案设计', [['T3', '设计图表形态'], ['T4', '定义版本策略']]),
-  stage('S3', '实现与验证', [['T5', '实现图表渲染'], ['T6', '同步递增版本'], ['T7', '编写单元测试'], ['T8', '截取对比证据']]),
+  stage('S1', 'Current-state assessment', [['T1', 'Locate plugin source'], ['T2', 'Compile clarifying questions']]),
+  stage('S2', 'Design', [['T3', 'Design chart form'], ['T4', 'Define version strategy']]),
+  stage('S3', 'Implementation and verification', [['T5', 'Implement chart rendering'], ['T6', 'Bump version in sync'], ['T7', 'Write unit tests'], ['T8', 'Capture comparison evidence']]),
 ]
 
 const fixtures = [
   session({
     sessionId: 's-zero',
-    title: '核查 1.1.9 是否已进入 CDN 插件索引',
+    title: 'Check whether 1.1.9 has entered the CDN plugin index',
     phase: 'executing',
     stats: { total: 8, done: 0, blocked: 0, inProgress: 1, pending: 7, progress: 0 },
     stages: zeroStages,
@@ -84,7 +88,7 @@ const fixtures = [
   }),
   session({
     sessionId: 's-mid',
-    title: 'dsh 插件多通道版本发布一致性方案',
+    title: 'dsh plugin multi-channel release consistency plan',
     phase: 'executing',
     stats: { total: 8, done: 3, blocked: 1, inProgress: 1, pending: 3, progress: 38 },
     stages: midStages,
@@ -98,7 +102,7 @@ const fixtures = [
   }),
   session({
     sessionId: 's-empty',
-    title: '已收尾但没有任何工作项的计划',
+    title: 'A wrapped-up plan with no work items',
     phase: 'done',
     stats: { total: 0, done: 0, blocked: 0, inProgress: 0, pending: 0, progress: 0 },
     stages: [],
@@ -109,7 +113,7 @@ const fixtures = [
 let localeTable: any = null
 let mainComponent: any = null
 
-/** 与 tests/group-summary.test.ts 相同的渲染语义：属性只输出 primitive。 */
+/** Same render semantics as tests/group-summary.test.ts: only primitive attributes are emitted. */
 function makeRenderer() {
   const render = (node: any): string => {
     if (node === null || node === undefined || node === false || node === true) return ''
@@ -132,15 +136,17 @@ function makeRenderer() {
     }
     return `<${node.type}${attrs}>${(node.children || []).map(render).join('')}</${node.type}>`
   }
-  // 真实 DOM 里 React 会把 style 对象写成内联样式；测试桩刻意丢弃它，
-  // 预览必须保留，否则构成条会等宽、阶段填充会消失，看起来比线上更差。
+  // In the real DOM React writes the style object as inline styles; the test stub
+  // deliberately drops it. The preview must keep it, otherwise composition bars would
+  // be equal-width and stage fills would disappear, looking worse than production.
   const styleToText = (style: Record<string, any>): string =>
     Object.entries(style)
       .map(([key, value]) => `${key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}:${String(value)}`)
       .join(';')
 
-  // 测试桩把 props 原样输出成 attribute，浏览器不认识 className / key / SVG 驼峰属性，
-  // 这里转成真实 DOM 的属性名；除属性名外不改动任何标记。
+  // The test stub emits props verbatim as attributes; browsers do not understand
+  // className / key / camelCase SVG attributes, so convert them to real DOM attribute
+  // names here; no markup is changed other than attribute names.
   const toDom = (html: string): string =>
     html
       .replace(/\sclassName="/g, ' class="')
@@ -190,7 +196,7 @@ async function renderDashboard(sessions: any[]): Promise<string> {
 
   const clientPath = path.resolve(ROOT, 'client.js')
   await import(`${pathToFileURL(clientPath).href}?preview=${Date.now()}${Math.random()}`)
-  if (!loaded) throw new Error('client.js 未通过 window.__ModuleLoader__ 注册')
+  if (!loaded) throw new Error('client.js was not registered through window.__ModuleLoader__')
   const mod = loaded.factory(() => ReactStub)
   const locales: any = {}
   let main: any = null
@@ -211,56 +217,58 @@ async function renderDashboard(sessions: any[]): Promise<string> {
     },
   }
   mod.apply(ctx)
-  if (!main) throw new Error('主面板组件未注册')
+  if (!main) throw new Error('The main panel component was not registered')
   mainComponent = main
   return makeRenderer()(ReactStub.createElement(main, { t }))
 }
 
-/** 从 client.ts 抽出真实 CSS；抽不到就失败，绝不静默替换。 */
+/** Extract the real CSS from client.ts; fail if it cannot be extracted, never silently substitute. */
 async function extractCss(): Promise<string> {
   const source = await readFile(path.join(ROOT, 'src', 'client.ts'), 'utf8')
   const openMarker = 'const CSS = `'
   const start = source.indexOf(openMarker)
-  if (start === -1) throw new Error('未找到 `const CSS = ` 声明')
+  if (start === -1) throw new Error('Could not find the `const CSS = ` declaration')
   const bodyStart = start + openMarker.length
   const end = source.indexOf('\n`\n', bodyStart)
-  if (end === -1) throw new Error('未找到 CSS 模板字符串的结束反引号')
+  if (end === -1) throw new Error('Could not find the closing backtick of the CSS template string')
   const css = source.slice(bodyStart, end)
   for (const selector of ['.dsh-wp-planviz', '.dsh-wp-stepper', '.dsh-wp-mini-fill--done', '.dsh-wp-group-ring-track']) {
-    if (!css.includes(selector)) throw new Error(`抽取到的 CSS 缺少选择器 ${selector}`)
+    if (!css.includes(selector)) throw new Error(`Extracted CSS is missing selector ${selector}`)
   }
   return css
 }
 
 function sliceSession(html: string, sessionId: string): string {
   const start = html.indexOf(`data-session-id="${sessionId}"`)
-  if (start === -1) throw new Error(`渲染结果中找不到 ${sessionId}`)
+  if (start === -1) throw new Error(`Could not find ${sessionId} in the rendered output`)
   const articleStart = html.lastIndexOf('<article', start)
-  // 计划卡之间不嵌套 <article>，直接配对自身的 </article>。
-  // 不能「截到下一个 <article>」：会话顺序由数据决定，截取会吞掉整组收尾标签，产出不合法 HTML。
+  // Plan cards do not nest <article>, so pair directly with their own </article>.
+  // Do not "slice to the next <article>": session order is data-driven, and slicing would
+  // swallow the whole group's closing tags and produce invalid HTML.
   const articleEnd = html.indexOf('</article>', start)
-  if (articleEnd === -1) throw new Error(`${sessionId} 的 </article> 未闭合`)
+  if (articleEnd === -1) throw new Error(`The </article> for ${sessionId} is not closed`)
   return html.slice(articleStart, articleEnd + '</article>'.length)
 }
 
 function sliceGroup(html: string, group: 'live' | 'done'): string {
   const start = html.indexOf(`data-group="${group}"`)
-  if (start === -1) throw new Error(`渲染结果中找不到 ${group} 组`)
+  if (start === -1) throw new Error(`Could not find the ${group} group in the rendered output`)
   const sectionStart = html.lastIndexOf('<section', start)
-  // 按深度配对找到该组自身的 </section>：组内每张计划卡也是一个 <section>，
-  // 取第一个 </section> 会把组的收尾标签截断，产出不合法 HTML。
+  // Pair by depth to find the group's own </section>: each plan card inside the group
+  // is also a <section>, so taking the first </section> would truncate the group's closing
+  // tags and produce invalid HTML.
   let depth = 0
   let cursor = sectionStart
   while (cursor < html.length) {
     const openAt = html.indexOf('<section', cursor)
     const closeAt = html.indexOf('</section>', cursor)
-    if (closeAt === -1) throw new Error(`${group} 组未闭合`)
+    if (closeAt === -1) throw new Error(`The ${group} group is not closed`)
     if (openAt !== -1 && openAt < closeAt) { depth += 1; cursor = openAt + '<section'.length; continue }
     depth -= 1
     cursor = closeAt + '</section>'.length
     if (depth === 0) return html.slice(sectionStart, cursor)
   }
-  throw new Error(`${group} 组括号不配对`)
+  throw new Error(`The ${group} group has unmatched tags`)
 }
 
 const TOKENS: Array<[string, string]> = [
@@ -283,10 +291,10 @@ const TOKENS: Array<[string, string]> = [
 function page(css: string, oldBlock: string, newBlock: string, meta: { generatedAt: string }): string {
   const tokenBlock = TOKENS.map(([name, value]) => `  ${name}: ${value};`).join('\n')
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>dsh-workplan 1.4.3 → 1.5.0 进度可视化对比</title>
+<title>dsh-workplan 1.4.3 → 1.5.0 Progress Visualization Comparison</title>
 <style>
 :root {
 ${tokenBlock}
@@ -312,29 +320,29 @@ h1 { font-size: 20px; margin: 0 0 6px; }
 .note code { background: var(--dsw-alias-bg-layer-2); padding: 1px 5px; border-radius: 5px; }
 </style>
 <style>
-/* ===== 以下 CSS 由 scripts/render-preview.ts 从 src/client.ts 原样抽取，未做任何改写 ===== */
+/* ===== The CSS below is extracted verbatim from src/client.ts by scripts/render-preview.ts, with no rewriting ===== */
 ${css}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>dsh-workplan 进度可视化：1.4.3 → 1.5.0</h1>
-  <p class="lead">同一套 CSS、同一份数据。左上方是 1.4.3 折叠卡的样子（0% 时条形宽度为 0，只剩灰字），下方是 1.5.0 的实际渲染输出。</p>
+  <h1>dsh-workplan progress visualization: 1.4.3 → 1.5.0</h1>
+  <p class="lead">Same CSS, same data. At the top left is what the 1.4.3 collapsed card looks like (at 0% the bar width is 0 and only gray text remains); below is the actual rendered output of 1.5.0.</p>
 
   <div class="compare">
     <div class="pane">
-      <h2>改前 <span class="badge badge-old">v1.4.3</span></h2>
+      <h2>Before <span class="badge badge-old">v1.4.3</span></h2>
       <div class="dsh-wp">${oldBlock}</div>
-      <p class="note">折叠卡只有 12px 灰字 + 54×5px 迷你条；0% 时迷你条填充宽度为 0、轨道色与卡片底色几乎同色，等于没有图；百分比只在 <code>title</code> 悬停里。</p>
+      <p class="note">The collapsed card has only 12px gray text + a 54×5px mini bar; at 0% the mini-bar fill width is 0 and the track color is nearly the same as the card background, so there is effectively no chart; the percentage only appears in the <code>title</code> hover.</p>
     </div>
     <div class="pane">
-      <h2>改后 <span class="badge badge-new">v1.5.0</span>（真实渲染输出）</h2>
+      <h2>After <span class="badge badge-new">v1.5.0</span> (actual render output)</h2>
       <div class="dsh-wp">${newBlock}</div>
-      <p class="note">44px 环形图 + 24px 百分比 + 四段构成条 + 状态图例 + 阶段步进条，全部在折叠态可见；0% 时环轨加粗、构成条整条灰色「还没开始」、当前阶段虚线槽描边。</p>
+      <p class="note">44px ring chart + 24px percentage + four-segment composition bar + status legend + stage stepper, all visible while collapsed; at 0% the ring track is thicker, the composition bar is entirely gray ("not started"), and the current stage has a dashed slot outline.</p>
     </div>
   </div>
 
-  <p class="note">生成时间 ${meta.generatedAt}；改后区块由 <code>node scripts/render-preview.ts</code> 渲染 <code>client.js</code> 得到，改前区块按 1.4.3 的 <code>meta</code> 结构还原（同样的 <code>Collapse</code> 骨架与旧类名）。</p>
+  <p class="note">Generated at ${meta.generatedAt}; the after block is produced by <code>node scripts/render-preview.ts</code> rendering <code>client.js</code>, and the before block is reconstructed from the 1.4.3 <code>meta</code> structure (same <code>Collapse</code> skeleton and old class names).</p>
 </div>
 </body>
 </html>
@@ -362,7 +370,7 @@ async function main() {
   const htmlPage = page(css, oldBlock.trim(), newBlock, { generatedAt: new Date().toISOString() })
   await mkdir(OUT_DIR, { recursive: true })
   await writeFile(OUT_FILE, htmlPage, 'utf8')
-  const groupNote = doneGroup.includes('完成率暂无数据') ? 'BAD: 仍含旧句子' : 'OK: 0/0 组不再出现「完成率暂无数据」'
+  const groupNote = doneGroup.includes('No completion rate data') ? 'BAD: still contains the old sentence' : 'OK: the 0/0 group no longer shows the old "no completion rate data" sentence'
   console.log(`wrote ${OUT_FILE} (${htmlPage.length} bytes) — ${groupNote}`)
   void mainComponent
 }

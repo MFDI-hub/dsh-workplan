@@ -1,24 +1,26 @@
 #!/usr/bin/env node
 /**
- * [3.2.4][省钱 R10] 可复现的「注入面」测量脚本（按真实角色集合测）。
+ * [3.2.4][cost-saving R10] Reproducible "injection surface" measurement script (measured per real role set).
  *
- * 用法：npm run build && node scripts/measure-injection.mjs
+ * Usage: npm run build && node scripts/measure-injection.mjs
  *
- * 旧版硬编码了 11 个工具工厂，既包含根会话永远看不到的 delegate/verify/
- * escalate，又漏掉真实注入的 followup/hold/release —— 跨版本「省了多少」
- * 的基线因此失真（根会话多算 ~4,982 字符，另有两份最大子会话工具从未被测）。
- * 现在改为测全部 14 个工具，并用生产同一个 `workplanToolAdmitted()` 分角色
- * 求可见集合（根 11 / 负责人 4 / 专家 3），集合与 tests/fixtures/tool-surface.json
- * 一致，不再靠手抄。
+ * The old version hardcoded 11 tool factories, including delegate/verify/
+ * escalate that the root session never sees, while omitting the actually injected
+ * followup/hold/release — so the cross-version "how much was saved" baseline
+ * was distorted (root overcounted by ~4,982 characters, and the two largest subagent
+ * tools were never measured). It now measures all 14 tools and uses the same
+ * production `workplanToolAdmitted()` to compute role visibility
+ * (root 11 / leader 4 / expert 3), matching tests/fixtures/tool-surface.json
+ * instead of hand-copied lists.
  *
- * 口径（写死，便于跨版本对比；测的是字符数，不是账单 token）：
- *  - promptSection：注册给根会话的系统提示段；
- *  - toolSchemas.*：每个工具的 description + parameters 序列化长度；
- *  - toolSurface.roles.*：各角色真实可见工具的字符数之和（生产口径）；
- *  - plannerPrompt / leaderTaskBook / expertTaskBook：真实装配函数产出的长度；
- *  - weightedExample：1 份系统提示 + 1 份根工具面 + 1 份规划器 + 5 份负责人
- *    任务书 + 5 份专家任务书的一个示例加权和（权重按实际派发改）。
- * 本脚本只读、不写文件；不依赖网络。历史版本可在对应 git 标签上执行同一脚本对比。
+ * Definitions (fixed for cross-version comparison; measures characters, not billed tokens):
+ *  - promptSection: the system prompt section registered for the root session;
+ *  - toolSchemas.*: serialized length of each tool's description + parameters;
+ *  - toolSurface.roles.*: total character count of tools actually visible to each role (production definition);
+ *  - plannerPrompt / leaderTaskBook / expertTaskBook: lengths produced by the real assembly functions;
+ *  - weightedExample: weighted example sum of 1 system prompt + 1 root tool surface + 1 planner + 5 leader
+ *    task books + 5 expert task books (weights scale with actual dispatch).
+ * This script is read-only, writes no files, and needs no network. Historical versions can run the same script at the corresponding git tag.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -89,9 +91,9 @@ for (const [key, factory] of Object.entries(factories)) {
 }
 
 /*
- * 角色会话形状与生产一致：根会话没有 parentSession、depth=0；负责人
- * parentSession 存在、depth=1；叶子 depth=2。可见性判定直接调用生产函数，
- * 防止脚本与 host.ts 各写一份规则再次漂移。
+ * Role session shapes match production: the root session has no parentSession, depth=0; the leader
+ * has a parentSession, depth=1; the leaf has depth=2. Visibility is decided by calling the production
+ * function directly, preventing the script and host.ts from drifting apart again.
  */
 const roleSessions = {
   root: { header: { origin: 'user' } },
@@ -109,57 +111,57 @@ for (const [role, session] of Object.entries(roleSessions)) {
 }
 
 /*
- * 真实形状的计划：2 个阶段、15 个子任务、12 个并行兄弟、依赖 2 项。旧脚本
- * 只有 1 个子任务、0 个兄弟、12 字符的占位简报，任务书因此比真实派发小一半
- * （官方数字 7,293 对实测 12,718）。这里保持确定性，但把真实注入面放进来：
- * 兄弟状态、真实规则简报、1,200 字对话背景。
+ * A realistically shaped plan: 2 stages, 15 subtasks, 12 parallel siblings, 2 dependencies. The old
+ * script had only 1 subtask, 0 siblings, and 12-character placeholder briefs, so task books were half
+ * the size of real dispatches (official 7,293 vs measured 12,718). This keeps determinism while including
+ * the real injection surface: sibling status, real rule briefs, and 1,200 characters of conversation context.
  */
 const departments = ['engineering', 'research', 'design', 'product', 'data', 'quality', 'security', 'ops', 'writing', 'operations', 'legal', 'finance']
 const subtasks = Array.from({ length: 15 }, (_, index) => ({
   id: `T${index + 1}`,
-  title: `子任务 ${index + 1}：产出可验收的单项结果`,
+  title: `Subtask ${index + 1}: produce a single verifiable result`,
   department: departments[index % departments.length],
   role: 'leader',
-  objective: `完成第 ${index + 1} 项工作，给出可复核结论与唯一产物路径`,
-  method: ['先梳理输入与约束', '再执行并逐条验证'],
-  acceptance: ['结论可复核', '产物已落盘'],
-  qualityRequirements: ['证据必须可复核', '产物路径唯一'],
-  inputs: index === 0 ? [] : ['用户提供的清单'],
+  objective: `Complete work item ${index + 1} and provide a reviewable conclusion plus a single artifact path`,
+  method: ['First map inputs and constraints', 'Then execute and verify each item'],
+  acceptance: ['Conclusion is reviewable', 'Artifact has been written to disk'],
+  qualityRequirements: ['Evidence must be reviewable', 'Artifact path must be unique'],
+  inputs: index === 0 ? [] : ['User-provided checklist'],
   outputs: [`reports/T${index + 1}/out.md`],
   dependsOn: index === 0 ? [] : ['T1'],
 }))
 const plan = {
   version: 1,
   planId: 'wp-measure',
-  taskAnchor: { text: '整理一份已有清单并给出可验收结论', sha256: 'a'.repeat(64) },
-  taskUnderstanding: { originalRequest: '整理一份已有清单并给出可验收结论' },
-  contradictions: { primary: { statement: '质量与成本' } },
+  taskAnchor: { text: 'Organize an existing checklist and provide a verifiable conclusion', sha256: 'a'.repeat(64) },
+  taskUnderstanding: { originalRequest: 'Organize an existing checklist and provide a verifiable conclusion' },
+  contradictions: { primary: { statement: 'Quality versus cost' } },
   stages: [{
     id: 'S1',
-    name: '实施',
-    goal: '完成',
+    name: 'Execution',
+    goal: 'Complete',
     subtasks: subtasks.slice(0, 10),
   }, {
     id: 'S2',
-    name: '复核',
-    goal: '验收',
+    name: 'Review',
+    goal: 'Accept',
     subtasks: subtasks.slice(10),
   }],
 }
 const statuses = subtasks.map((item, index) => ({
   subtaskId: item.id,
   status: index < 6 ? 'done' : (index < 8 ? 'in_progress' : 'pending'),
-  summary: index < 6 ? `第 ${index + 1} 项已完成，产物见 ${item.outputs[0]}。`.repeat(6) : '',
+  summary: index < 6 ? `Work item ${index + 1} is complete; see artifact at ${item.outputs[0]}.`.repeat(6) : '',
   artifacts: index < 6 ? [{ kind: 'file', ref: item.outputs[0], exists: true }] : [],
 }))
 const dependencyResults = [{
   id: 'T1',
-  title: '子任务 1：产出可验收的单项结果',
+  title: 'Subtask 1: produce a single verifiable result',
   status: 'done',
-  summary: `第 1 项已完成。${'关键结论与产物路径。'.repeat(60)}`,
+  summary: `Work item 1 is complete.${'Key conclusion and artifact path.'.repeat(60)}`,
   artifacts: ['reports/T1/out.md', 'reports/T1/table.csv'],
 }]
-const conversationContext = '用户：整理一份已有清单。助手：已确认口径。'.repeat(60).slice(0, 1200)
+const conversationContext = 'User: organize an existing checklist. Assistant: scope confirmed.'.repeat(60).slice(0, 1200)
 const target = plan.stages[0].subtasks[1]
 const common = {
   plan,
@@ -172,14 +174,14 @@ const common = {
   llmRulesBrief: buildLlmRulesBrief({ model: 'deepseek-flash', effort: 'max', tier: 'department' }),
   compactBackground: true,
 }
-const plannerPrompt = buildPlannerPrompt('整理一份已有清单并给出可验收结论', '/tmp', conversationContext, {})
+const plannerPrompt = buildPlannerPrompt('Organize an existing checklist and provide a verifiable conclusion', '/tmp', conversationContext, {})
 const leaderTaskBook = buildChildPrompt(common)
-const leaderTaskBookContinuation = buildChildPrompt({ ...common, phaseZeroContinuation: 'phase-0 已登记（接续）' })
+const leaderTaskBookContinuation = buildChildPrompt({ ...common, phaseZeroContinuation: 'phase-0 registered (continuation)' })
 const expertTaskBook = buildDelegateePrompt({
-  departmentLabel: '质量验证',
+  departmentLabel: 'Quality Verification',
   leaderSubtaskId: 'T1',
-  leaderSubtaskTitle: '子任务 1：产出可验收的单项结果',
-  member: { member: 'E1', task: '核对报告并逐条给出验收结论', qualityRequirements: ['有证据', '结论可复核'] },
+  leaderSubtaskTitle: 'Subtask 1: produce a single verifiable result',
+  member: { member: 'E1', task: 'Review the report and give an acceptance conclusion for each item', qualityRequirements: ['Has evidence', 'Conclusion is reviewable'] },
   rulesBrief: buildLlmRulesBrief({ model: 'deepseek-flash', effort: 'high', tier: 'delegate', memberName: 'E1', memberRole: 'expert' }),
   cwd: '/tmp',
   continuation: true,
@@ -205,4 +207,4 @@ const weightedExample = components.promptSection
   + weights.leaderTaskBooks * components.leaderTaskBook
   + weights.expertTaskBooks * components.expertTaskBook
 
-process.stdout.write(JSON.stringify({ version, note: '字符数，非账单 token', components, weights, weightedExample }, null, 2) + '\n')
+process.stdout.write(JSON.stringify({ version, note: 'character counts, not billed tokens', components, weights, weightedExample }, null, 2) + '\n')

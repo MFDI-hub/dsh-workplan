@@ -1,4 +1,4 @@
-// 11.1 计划工厂：一次性落全包+车道+归并、需求覆盖兜底、预算按成本分配。
+// 11.1 Plan factory: materializes all packages + lanes + merges in one pass, requirement-coverage fallback, budget allocated by cost.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -8,20 +8,20 @@ const triage = { kind: 'complex', confidence: 0.9, reason: 'test', source: 'rule
 
 function base(overrides = {}) {
   return {
-    title: '包',
-    goal: '目标',
+    title: 'Package',
+    goal: 'Goal',
     inputs: [],
     deliverable: 'out/final.md',
-    acceptance: [{ id: '', text: '文件存在' }],
+    acceptance: [{ id: '', text: 'File exists' }],
     quality: [],
     readOnly: false,
     workload: 'medium',
     taskKind: 'doc',
     difficulty: 3,
     effort: 'high',
-    effortReason: '测试',
+    effortReason: 'Test',
     covers: ['R1'],
-    steps: ['一步'],
+    steps: ['One step'],
     dependsOnLanes: [],
     ...overrides,
   }
@@ -29,10 +29,10 @@ function base(overrides = {}) {
 
 function lane(overrides = {}) {
   return base({
-    title: '切片',
+    title: 'Slice',
     deliverable: 'out/lane.md',
     covers: ['R1'],
-    acceptance: ['切片完成'],
+    acceptance: ['Slice complete'],
     ...overrides,
   })
 }
@@ -51,9 +51,9 @@ function requirements(...texts) {
   return texts.map((text, index) => ({ id: `R${index + 1}`, text, source: 'user' }))
 }
 
-function create(packages, reqs = requirements('最终报告存在')) {
+function create(packages, reqs = requirements('Final report exists')) {
   return createPlan10({
-    task: '测试任务',
+    task: 'Test task',
     sessionId: 's',
     cwd: '/tmp',
     packages,
@@ -63,14 +63,14 @@ function create(packages, reqs = requirements('最终报告存在')) {
   })
 }
 
-test('建计划：1 个包也合法；自动落图不超预算', () => {
+test('Creating a plan: 1 package is valid; the auto graph stays within budget', () => {
   const plan = create([pkg()])
   assert.equal(plan.nodes.length, 1)
   assert.equal(plan.state, 'ready')
   assert.ok(plan.budget.maxNodes >= 1)
 })
 
-test('建计划：车道覆盖全部需求时，一次落全 P/L/M 三型节点', () => {
+test('Creating a plan: when lanes cover every requirement, all P/L/M node kinds are materialized in one pass', () => {
   const plan = create(
     [
       pkg({
@@ -82,7 +82,7 @@ test('建计划：车道覆盖全部需求时，一次落全 P/L/M 三型节点'
         ],
       }),
     ],
-    requirements('最终报告存在', '数据来源可追溯'),
+    requirements('Final report exists', 'Data sources are traceable'),
   )
   assert.deepEqual(
     plan.nodes.map((node) => node.kind),
@@ -97,7 +97,7 @@ test('建计划：车道覆盖全部需求时，一次落全 P/L/M 三型节点'
   assert.equal(executableNodes(plan).length, 2)
 })
 
-test('建计划：车道漏了需求时，确定性补进最后一条车道与最终验收（不重新调模型）', () => {
+test('Creating a plan: when a lane misses a requirement, it is deterministically added to the last lane and final acceptance (no extra model call)', () => {
   const plan = create(
     [
       pkg({
@@ -108,40 +108,40 @@ test('建计划：车道漏了需求时，确定性补进最后一条车道与�
         ],
       }),
     ],
-    requirements('最终报告存在', '必须包含风险提示'),
+    requirements('Final report exists', 'Must include a risk warning'),
   )
   assert.equal(plan.nodes.length, 4)
   const lastLane = plan.nodes.find((node) => node.id === 'L1.2')
   const merge = plan.nodes.find((node) => node.kind === 'merge')
   assert.ok(lastLane.covers.includes('R2'))
   assert.ok(merge.covers.includes('R2'))
-  assert.ok(plan.notes.some((note) => note.includes('没有被车道覆盖')))
+  assert.ok(plan.notes.some((note) => note.includes('not covered by any lane')))
 })
 
-test('建计划：模型漏覆盖的需求补进最后一个包，不额外加包、不额外调模型', () => {
+test('Creating a plan: requirements the model missed are added to the last package without extra packages or extra model calls', () => {
   const plan = create(
     [pkg({ covers: ['R1'] })],
-    requirements('最终报告存在', '必须包含“风险提示”'),
+    requirements('Final report exists', '必须包含"risk warning"'),
   )
   assert.equal(plan.nodes.length, 1)
   const packageNode = plan.nodes[0]
   assert.ok(packageNode.covers.includes('R2'))
-  const added = packageNode.acceptance.find((item) => item.text.includes('必须包含'))
+  const added = packageNode.acceptance.find((item) => item.text.includes('risk warning'))
   assert.equal(added.check.kind, 'contains')
-  assert.equal(added.check.text, '风险提示')
-  assert.ok(plan.notes.some((note) => note.includes('漏覆盖')))
+  assert.equal(added.check.text, 'risk warning')
+  assert.ok(plan.notes.some((note) => note.includes('missed')))
 })
 
-test('建计划：预算按预估成本分配，不是平均主义', () => {
+test('Creating a plan: the budget follows estimated cost, not equal splits', () => {
   const plan = create([
-    pkg({ title: '小', deliverable: 'out/a.md', workload: 'small', acceptance: ['完成'] }),
-    pkg({ title: '大', deliverable: 'out/b.md', workload: 'large', acceptance: ['完成', '含来源', '含结论'] }),
+    pkg({ title: 'Small', deliverable: 'out/a.md', workload: 'small', acceptance: ['Done'] }),
+    pkg({ title: 'Large', deliverable: 'out/b.md', workload: 'large', acceptance: ['Done', 'Includes sources', 'Includes conclusions'] }),
   ])
   const [small, large] = plan.nodes
   assert.ok(large.budget.maxTokens > small.budget.maxTokens)
 })
 
-test('refreshReady：依赖全部完成后才就绪', () => {
+test('refreshReady: ready only after all dependencies are done', () => {
   const plan = create([
     pkg({ title: 'A', deliverable: 'out/a.md' }),
     pkg({ title: 'B', deliverable: 'out/b.md', dependsOn: [1] }),

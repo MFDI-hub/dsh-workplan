@@ -9,14 +9,14 @@ import path from 'node:path'
 const run = promisify(execFile)
 
 /**
- * 发布物完整性凭据回归（T4 · CC G-12 AGD_PRE / G-15 ALC_DEL 的可执行形式）。
+ * Release-artifact integrity credential regression (executable form of T4 · CC G-12 AGD_PRE / G-15 ALC_DEL).
  *
- * scripts/compute-release-sha256.mjs 是 T3 诊断建议的"流程件"：
- * 发布时用它生成 sha256 清单，用户安装前校验（AGD_PRE），发布物公布凭据
- * （ALC_DEL）。本测试保证该工具本身可信：
- *   1. 计算结果与 Node crypto 独立重算一致；
- *   2. 输出确定性（同输入两次运行逐字节一致，无时间戳混入）；
- *   3. 缺输入文件非零退出，绝不输出部分成功清单。
+ * scripts/compute-release-sha256.mjs is the "process artifact" recommended by the T3 diagnosis:
+ * at release time it generates the sha256 manifest that users verify before installing (AGD_PRE), and the
+ * release publishes the credential (ALC_DEL). This test guarantees that the tool itself can be trusted:
+ *   1. Computed results match an independent Node crypto recomputation;
+ *   2. Output is deterministic (two runs on the same input are byte-identical, with no timestamp mixed in);
+ *   3. A missing input file exits non-zero and never emits a partial success manifest.
  */
 
 const script = path.resolve(process.cwd(), 'scripts/compute-release-sha256.mjs')

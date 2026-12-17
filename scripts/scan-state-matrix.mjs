@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * T5：枚举并实测 dsh-workplan 的（进度，状态）组合，找出「进度数值」与
- * 「状态文案」互不自洽的格子。
+ * T5: enumerate and measure dsh-workplan (progress, status) combinations to find
+ * cells where the "progress number" and the "status text" are inconsistent with each other.
  *
- * 证据分三层：
- *   1. 结构枚举：对 1–3 个子任务的 4 种状态 × 合法 progress 取值做穷举，
- *      用真实 planPhase / deriveAggregates 计算 (phase, 环百分比, 加权百分比)，
- *      证明哪些组合在代码里可达、哪些不可达（不是凭印象列状态）。
- *   2. 真实写入：每个代表场景都走真实 runtime.updateStatus / dispatchPlan，
- *      不手写 stats；DOM 用真实 client.js 渲染（与 tests 相同的 React 桩）。
- *   3. 回放对照：在会话事件里保留 plan/update/cancel/result，比较实时缓存
- *      与刷新回放的 phase，捕捉「刷新后文案变化」这一类不一致。
+ * Evidence comes in three layers:
+ *   1. Structural enumeration: exhaustively enumerate the 4 statuses x valid progress values
+ *      for 1-3 subtasks, and use the real planPhase / deriveAggregates to compute
+ *      (phase, ring percent, weighted percent), proving which combinations are reachable in
+ *      code and which are not (rather than listing statuses from memory).
+ *   2. Real writes: every representative scenario goes through the real
+ *      runtime.updateStatus / dispatchPlan, with no hand-written stats; the DOM is rendered
+ *      with the real client.js (the same React stubs as the tests).
+ *   3. Replay comparison: keep plan/update/cancel/result in session events and compare the
+ *      live cache with the phase after a refresh replay, catching inconsistencies such as
+ *      "text changes after refresh".
  *
- * 运行：node scripts/scan-state-matrix.mjs
- * 退出码恒为 0（本脚本是扫描器，不是断言器）；冲突清单打印在最后。
+ * Run: node scripts/scan-state-matrix.mjs
+ * The exit code is always 0 (this script is a scanner, not an asserter); the conflict list
+ * is printed at the end.
  */
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -33,26 +37,26 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const NOW = Date.now()
 const OLD = NOW - 11 * 60 * 1000
 
-// ─────────────────────────────── 计划/会话桩 ───────────────────────────────
+// ─────────────────────────────── Plan/session stubs ───────────────────────────────
 
 function subtask(id, overrides = {}) {
   return {
     id,
-    title: `子任务 ${id}`,
+    title: `Subtask ${id}`,
     department: 'qa',
-    role: '测试工程师',
-    objective: `验证 ${id} 的状态与进度是否自洽`,
-    method: ['读取真实 payload', '渲染真实 client.js'],
+    role: 'QA Engineer',
+    objective: `Verify that the status and progress of ${id} are consistent`,
+    method: ['Read the real payload', 'Render the real client.js'],
     inputs: [],
-    outputs: ['DOM 事实'],
+    outputs: ['DOM facts'],
     dependsOn: [],
-    acceptance: ['文案与数字不自相矛盾'],
-    risk: '无',
+    acceptance: ['Text and numbers do not contradict each other'],
+    risk: 'none',
     ...overrides,
   }
 }
 
-function makePlan({ key, sessionId, specs, createdAt = NOW, title = 'T5 状态矩阵扫描' }) {
+function makePlan({ key, sessionId, specs, createdAt = NOW, title = 'T5 State Matrix Scan' }) {
   const plan = {
     planId: `wp-t5-${key}`,
     sessionId,
@@ -60,23 +64,23 @@ function makePlan({ key, sessionId, specs, createdAt = NOW, title = 'T5 状态�
     createdAt,
     title,
     taskUnderstanding: {
-      deliverable: '状态-进度一致性矩阵',
-      successCriteria: ['覆盖所有可达组合'],
+      deliverable: 'Status-progress consistency matrix',
+      successCriteria: ['Cover all reachable combinations'],
       constraints: [],
       knownFacts: [],
       unknowns: [],
       assumptions: [],
     },
     contradictions: {
-      primary: { statement: '待扫描', evidence: [], whyPrimary: '待扫描' },
+      primary: { statement: 'To be scanned', evidence: [], whyPrimary: 'To be scanned' },
       secondary: [],
       transformationConditions: [],
     },
     stages: [{
       id: 'S1',
-      name: '单一阶段',
-      goal: '把所有状态放在同一阶段内观察',
-      checkpoint: '渲染后读取同一张卡片',
+      name: 'Single stage',
+      goal: 'Observe all statuses within one stage',
+      checkpoint: 'Read the same card after rendering',
       subtasks: specs.map((spec) => subtask(spec.id, spec)),
     }],
     risks: [],
@@ -127,7 +131,7 @@ function makeRuntime(session, record) {
   return runtime
 }
 
-/** 与真实工具调用一致：先写状态，再把这次调用记进会话日志（供回放）。 */
+/** Matches a real tool call: write the state first, then record this call in the session log (for replay). */
 async function update(runtime, session, args) {
   const result = await runtime.updateStatus({ session }, args)
   session.append('tool/call', { name: 'dsh_workplan_update', arguments: args })
@@ -139,7 +143,7 @@ function findPayload(runtime, session) {
   return payload.sessions.find((item) => item.sessionId === session.id) ?? payload.sessions[0]
 }
 
-// ─────────────────────────── 真实 client.js 渲染 ───────────────────────────
+// ─────────────────────────── Real client.js rendering ───────────────────────────
 
 function makeRenderer() {
   const styleToText = (style) => Object.entries(style)
@@ -206,7 +210,7 @@ async function renderDashboard(sessions, openSessionId = null) {
 
   const clientPath = path.resolve(ROOT, 'client.js')
   await import(`${pathToFileURL(clientPath).href}?t5=${NOW}-${Math.random()}`)
-  if (!loaded) throw new Error('client.js 未通过 window.__ModuleLoader__ 注册')
+  if (!loaded) throw new Error('client.js was not registered through window.__ModuleLoader__')
   const mod = loaded.factory(() => ReactStub)
   const locales = {}
   let main = null
@@ -223,11 +227,11 @@ async function renderDashboard(sessions, openSessionId = null) {
     },
   }
   mod.apply(ctx)
-  if (!main) throw new Error('主面板组件未注册')
+  if (!main) throw new Error('Main panel component was not registered')
   return makeRenderer()(ReactStub.createElement(main, { t }))
 }
 
-// ───────────────────────────────── DOM 事实 ─────────────────────────────────
+// ───────────────────────────────── DOM facts ─────────────────────────────────
 
 function strip(html) {
   return String(html)
@@ -276,7 +280,7 @@ function readCard(article) {
   const planRowTones = [...article.matchAll(/class="dsh-wp-planrow" data-tone="([^"]+)"/g)].map((m) => m[1])
   const stepperTones = [...article.matchAll(/class="dsh-wp-stepper-seg"[\s\S]*?data-tone="([^"]+)"/g)].map((m) => m[1])
   const stepperWidths = [...article.matchAll(/class="dsh-wp-stepper-fill" data-width="(\d+)"/g)].map((m) => Number(m[1]))
-  const subtaskProgress = [...article.matchAll(/class="dsh-wp-progress-meta"><span>进度 (\d+)%<\/span>/g)].map((m) => Number(m[1]))
+  const subtaskProgress = [...article.matchAll(/class="dsh-wp-progress-meta"><span>Progress (\d+)%<\/span>/g)].map((m) => Number(m[1]))
   return {
     dataPercent: firstMatch(planvizTag || '', /data-percent="([^"]+)"/),
     dataState: firstMatch(planvizTag || '', /data-state="([^"]+)"/),
@@ -288,7 +292,7 @@ function readCard(article) {
     stageCollapses: collapses.slice(1),
     guide: Object.fromEntries(guideRows.map((row, index) => [index === 0 ? 'what' : index === 1 ? 'who' : 'next', row.value])),
     weightedText: overviewStats,
-    weighted: firstMatch(overviewStats, /加权） (\d+)%/) === null ? null : Number(firstMatch(overviewStats, /加权） (\d+)%/)),
+    weighted: firstMatch(overviewStats, /weighted\) (\d+)%/) === null ? null : Number(firstMatch(overviewStats, /weighted\) (\d+)%/)),
     planRows: planRowStates.map((state, index) => ({ tone: planRowTones[index], state })),
     stepper: stepperTones.map((tone, index) => ({ tone, width: stepperWidths[index] })),
     subtaskProgress,
@@ -313,7 +317,7 @@ function readGroups(html) {
   })
 }
 
-// ─────────────────────────────── 场景执行器 ───────────────────────────────
+// ─────────────────────────────── Scenario runner ───────────────────────────────
 
 const scenarioResults = []
 
@@ -377,16 +381,16 @@ function makeDispatchCtx(behaviours) {
     const childId = `child-${id}-${Math.random().toString(36).slice(2, 8)}`
     const dispose = async () => {}
     if (behaviour === 'quick') {
-      return { childId, dispose, result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: `${id} 完成` }] }) }
+      return { childId, dispose, result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: `${id} completed` }] }) }
     }
     if (behaviour === 'fail') {
-      return { childId, dispose, result: Promise.resolve({ stopReason: 'error', output: [{ type: 'text', text: `${id} 失败` }] }) }
+      return { childId, dispose, result: Promise.resolve({ stopReason: 'error', output: [{ type: 'text', text: `${id} failed` }] }) }
     }
     if (typeof behaviour === 'number') {
       return {
         childId,
         dispose,
-        result: new Promise((resolve) => setTimeout(() => resolve({ stopReason: 'completed', output: [{ type: 'text', text: `${id} 完成` }] }), behaviour)),
+        result: new Promise((resolve) => setTimeout(() => resolve({ stopReason: 'completed', output: [{ type: 'text', text: `${id} completed` }] }), behaviour)),
       }
     }
     return { childId, dispose, result: new Promise(() => {}) }
@@ -404,8 +408,8 @@ async function dispatchScenario(name, specs, behaviours, options = {}) {
   session.append('user/message', buildPlanMessage(plan))
   const record = makeRecord(plan)
   const runtime = makeRuntime(session, record)
-  // dispatchPlan 的总预算计时器是 unref 的；独立脚本里没有其它 ref 句柄时，
-  // Node 会在等待挂起子 Agent 时直接退出。这个 keepAlive 只负责让进程活到预算触发。
+  // dispatchPlan's total-budget timer is unref'd; in a standalone script with no other ref handles,
+  // Node would exit while waiting for a hanging subagent. This keepAlive just keeps the process alive until the budget fires.
   const keepAlive = setInterval(() => {}, 1_000)
   try {
     await dispatchPlan(makeDispatchCtx(behaviours), record, {
@@ -439,7 +443,7 @@ async function dispatchScenario(name, specs, behaviours, options = {}) {
   })
 }
 
-// ─────────────────────────────── 结构枚举矩阵 ───────────────────────────────
+// ─────────────────────────────── Structural enumeration matrix ───────────────────────────────
 
 function bucket(value) {
   if (value === null) return 'null'
@@ -448,7 +452,7 @@ function bucket(value) {
   return '1-99'
 }
 
-/** 与 client.ts:1475 planCounts 相同的环百分比口径（只依赖 done/total）。 */
+/** Same ring-percentage basis as client.ts:1475 planCounts (depends only on done/total). */
 function ringPercent(stats) {
   return stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : null
 }
@@ -469,7 +473,7 @@ function enumerateReachable() {
       const buildProgress = (index, acc) => {
         if (index === n) { progressVectors.push([...acc]); return }
         const { status } = slots[index]
-        // done/pending 被 applyStatus 强制为 100/0，枚举它们没有意义。
+        // done/pending are forced to 100/0 by applyStatus, so enumerating them is meaningless.
         const choices = status === 'done' ? [100] : status === 'pending' ? [0] : progressChoices
         for (const progress of choices) buildProgress(index + 1, [...acc, progress])
       }
@@ -491,36 +495,36 @@ function enumerateReachable() {
   return [...rows.values()].sort((a, b) => a.phase.localeCompare(b.phase) || a.ring.localeCompare(b.ring) || a.weighted.localeCompare(b.weighted))
 }
 
-// ───────────────────────────────── 主流程 ─────────────────────────────────
+// ───────────────────────────────── Main flow ─────────────────────────────────
 
 async function main() {
-  await simpleScenario('pending', [{ id: 'T1' }, { id: 'T2' }], [], { note: '新建计划，全部 pending' })
+  await simpleScenario('pending', [{ id: 'T1' }, { id: 'T2' }], [], { note: 'New plan, all pending' })
 
   await simpleScenario('executing-partial-done', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
-  ], { note: 'T1 完成、T2 尚未开始（复核/暂停间隙）' })
+  ], { note: 'T1 done, T2 not yet started (review/pause gap)' })
 
   await simpleScenario('executing-active-40', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'in_progress', progress: 40 }),
-  ], { note: 'T1 进行到 40%，环 0%' })
+  ], { note: 'T1 at 40%, ring 0%' })
 
   await simpleScenario('in-progress-100', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'in_progress', progress: 100 }),
-  ], { note: '工具允许 in_progress + progress=100' })
+  ], { note: 'Tool allows in_progress + progress=100' })
 
   await simpleScenario('executing-ring-0-weighted-100', [{ id: 'T1' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'in_progress', progress: 100 }),
-  ], { note: '单任务 in_progress@100：环 0%、加权 100%，同一张卡两个进度' })
+  ], { note: 'Single task in_progress@100: ring 0%, weighted 100%, two progress values on one card' })
 
   await simpleScenario('executing-ring-50-weighted-100', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'in_progress', progress: 100 }),
-  ], { note: 'T1 done + T2 in_progress@100：环 50%、加权 100%' })
+  ], { note: 'T1 done + T2 in_progress@100: ring 50%, weighted 100%' })
 
   await simpleScenario('integrating', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'done' }),
-  ], { note: '全 done、结果消息尚未写入（用户截图的主场景）' })
+  ], { note: 'All done, result message not yet written (the main scenario in the user screenshot)' })
 
   await simpleScenario('done', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
@@ -539,55 +543,55 @@ async function main() {
       record.resultWritten = true
       record.phase = 'done'
     },
-  ], { note: '结果消息已落盘，dispatchTool 把 phase 置 done' })
+  ], { note: 'Result message written; dispatchTool sets phase to done' })
 
   await simpleScenario('blocked-update', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'blocked' }),
-  ], { note: 'update 标 blocked 时未传 progress（保留 0）' })
+  ], { note: 'update marks blocked without passing progress (stays 0)' })
 
   await simpleScenario('blocked-and-active', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'blocked' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'in_progress', progress: 40 }),
-  ], { note: '同一计划同时有 blocked 与 in_progress' })
+  ], { note: 'One plan has both blocked and in_progress' })
 
   await simpleScenario('blocked-ring-0-weighted-100', [{ id: 'T1' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'blocked', progress: 100 }),
-  ], { note: '单任务 blocked@100：环 0%、加权 100%、badge 卡住了' })
+  ], { note: 'Single task blocked@100: ring 0%, weighted 100%, badge says stuck' })
 
   await simpleScenario('blocked-ring-50-weighted-100', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'blocked', progress: 100 }),
-  ], { note: 'T1 done + T2 blocked@100：环 50%、加权 100%' })
+  ], { note: 'T1 done + T2 blocked@100: ring 50%, weighted 100%' })
 
   await dispatchScenario('blocked-dispatch', [
     { id: 'T1' }, { id: 'T2' }, { id: 'T3', dependsOn: ['T2'] },
-  ], { T1: 'quick', T2: 'fail', T3: 'hang' }, { writeResult: true, note: '真实 dispatch：T2 子 Agent 失败 → blocked@100，T3 依赖级联 blocked@0' })
+  ], { T1: 'quick', T2: 'fail', T3: 'hang' }, { writeResult: true, note: 'Real dispatch: T2 subagent fails -> blocked@100, T3 dependency cascades blocked@0' })
 
   await dispatchScenario('paused-partial', [
     { id: 'T1' }, { id: 'T2' }, { id: 'T3', dependsOn: ['T2'] },
-  ], { T1: 'quick', T2: 'hang', T3: 'hang' }, { totalTimeoutMs: 400, writeResult: true, note: '真实 dispatch：预算到点，T1 完成、其余回 pending' })
+  ], { T1: 'quick', T2: 'hang', T3: 'hang' }, { totalTimeoutMs: 400, writeResult: true, note: 'Real dispatch: budget expires, T1 completes, the rest return to pending' })
 
   await dispatchScenario('paused-100', [
     { id: 'T1' },
-  ], { T1: 600 }, { totalTimeoutMs: 400, writeResult: true, note: '最后一个子任务在 deadline 后完成 → 全 done 却走 paused 分支' })
+  ], { T1: 600 }, { totalTimeoutMs: 400, writeResult: true, note: 'Last subtask completes after the deadline -> all done but takes the paused branch' })
 
   await simpleScenario('cancelled-hidden', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'done' }),
-    async ({ runtime, session }) => { await runtime.cancelPlan({ session }, { reason: 'T5 扫描' }) },
-  ], { note: '取消后 payload.phase=cancelled，但 Dashboard 在分组前过滤 cancelled → 卡片不可见' })
+    async ({ runtime, session }) => { await runtime.cancelPlan({ session }, { reason: 'T5 scan' }) },
+  ], { note: 'After cancel, payload.phase=cancelled, but the Dashboard filters cancelled before grouping -> the card is invisible' })
 
   await simpleScenario('cancelled-resurrected', [{ id: 'T1' }, { id: 'T2' }], [
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T2', status: 'done' }),
-    async ({ runtime, session }) => { await runtime.cancelPlan({ session }, { reason: 'T5 扫描' }) },
+    async ({ runtime, session }) => { await runtime.cancelPlan({ session }, { reason: 'T5 scan' }) },
     ({ runtime, session }) => update(runtime, session, { subtaskId: 'T1', status: 'done' }),
-  ], { note: '取消后一次 no-op update 把 live phase 重算回 integrating（卡片复活）；replay 仍是 cancelled' })
+  ], { note: 'After cancel, a no-op update recomputes the live phase back to integrating (the card is resurrected); replay is still cancelled' })
 
   await simpleScenario('stale-pending', [{ id: 'T1' }, { id: 'T2' }], [], {
     createdAt: OLD,
-    note: '未派发且超过 10 分钟：serialisePlan 把 pending 改成 cancelled；reconstruct 却返回 pending+stale',
+    note: 'Not dispatched and older than 10 minutes: serialisePlan turns pending into cancelled, but reconstruct still returns pending+stale',
   })
 
   {
@@ -595,12 +599,12 @@ async function main() {
     const record = {
       plan: null,
       planId: 'wp-t5-degraded',
-      title: '自动分解降级',
+      title: 'Auto-decomposition degraded',
       phase: 'degraded',
       statuses: [],
-      errors: ['planner 不可用'],
+      errors: ['planner unavailable'],
       degraded: true,
-      error: 'planner 不可用',
+      error: 'planner unavailable',
       createdAt: NOW,
       updatedAt: NOW,
       dispatchedAt: null,
@@ -609,7 +613,7 @@ async function main() {
       conversationContext: '',
     }
     session.append('user/message', {
-      content: [{ type: 'text', text: '降级' }],
+      content: [{ type: 'text', text: 'Degraded' }],
     })
     const runtime = makeRuntime(session, record)
     await recordScenario('degraded', {
@@ -617,17 +621,17 @@ async function main() {
       sessionId: session.id,
       runtime,
       session,
-      note: '0 个子任务：环 —、badge 安排失败、现在「还没开始」、下一步「没有下一步，这件事已完成」',
+      note: '0 subtasks: ring —, badge scheduling failed, now "not started yet", next "no next step, this matter is complete"',
     })
   }
 
-  console.log('\n\n## 结构枚举：所有可达 (status-phase × 环百分比 × 加权百分比)')
+  console.log('\n\n## Structural enumeration: all reachable (status-phase × ring percent × weighted percent)')
   const matrix = enumerateReachable()
   for (const row of matrix) {
     console.log(`| ${row.phase} | ${row.ring} | ${row.weighted} | ${row.count} | ${row.sample} |`)
   }
 
-  console.log('\n\n## 全场景汇总')
+  console.log('\n\n## All-scenario summary')
   for (const result of scenarioResults) {
     const dom = result.dom
     console.log(JSON.stringify({

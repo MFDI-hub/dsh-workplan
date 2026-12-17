@@ -1,10 +1,10 @@
 /*
- * W5 跨版本联测：
- *  A. 同一份真实会话日志切片（root.jsonl 6867..7175），分别用 1.8.19（bc0384c，
- *     事故时加载的版本）与当前源码驱动，对比 cancel → present → dispatch → steer。
- *  B. 当前源码写出的 superseded 信封，交给 1.8.19 读侧，验证「安全降级为 cancelled」。
+ * W5 cross-version joint test:
+ *  A. The same real session log slice (root.jsonl 6867..7175), driven respectively by 1.8.19 (bc0384c,
+ *     the version loaded at the time of the incident) and the current source, comparing cancel → present → dispatch → steer.
+ *  B. A superseded envelope written by the current source, handed to the 1.8.19 read side, verifying "safe downgrade to cancelled".
  *
- * 用法：node w5_cross_version.mjs <oldRuntime.js> <newRuntime.js> <newPlan.js>
+ * Usage: node w5_cross_version.mjs <oldRuntime.js> <newRuntime.js> <newPlan.js>
  */
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -23,7 +23,7 @@ const A = 'wp-bea31753-ec5f-4d97-89b6-c673308113e3'
 const B = 'wp-4ad0038f-ef9c-4e9b-8907-9a3f414fe246'
 const result = {}
 
-/* ---------- A. 真实日志切片 A/B ---------- */
+/* ---------- A. Real log slice A/B ---------- */
 function loadSlice(lo, hi) {
   const events = []
   let lineSha = null
@@ -74,7 +74,7 @@ async function drive(mod, session, runtime) {
     return message ? { code: 'NO_CODE_1_8_19', message } : null
   }
   out.presentBeforeCancel = verdict()
-  const c = await runtime.cancelPlan({ session }, { planId: A, reason: 'W5 联测：真实日志切片重放' })
+  const c = await runtime.cancelPlan({ session }, { planId: A, reason: 'W5 joint test: real log slice replay' })
   out.cancel = { ok: c.ok, phase: c.phase, alreadyCancelled: c.alreadyCancelled === true, cancelRecorded: c.cancelRecorded === true }
   out.presentAfterCancel = verdict()
   const d = await runtime.dispatchTool({ session }, { planId: A }, undefined)
@@ -107,18 +107,18 @@ async function drive(mod, session, runtime) {
   }
 }
 
-/* ---------- B. 新写 superseded 信封 → 1.8.19 读侧 ---------- */
+/* ---------- B. Newly written superseded envelope → 1.8.19 read side ---------- */
 function makePlan(planId, count, turn) {
   return {
     planId, sessionId: 'w5-supersede', createdTurn: turn, createdAt: 1000,
-    title: `W5 降级联测 ${planId}`,
-    contradictions: { primary: { statement: '被取代不等于完成' } },
-    stages: [{ id: 'S1', name: '实施', subtasks: Array.from({ length: count }, (_, i) => ({ id: `T${i + 1}`, title: `第 ${i + 1} 步`, department: 'engineering', dependsOn: i === 0 ? [] : [`T${i}`] })) }],
+    title: `W5 downgrade test ${planId}`,
+    contradictions: { primary: { statement: 'Being superseded does not equal being done' } },
+    stages: [{ id: 'S1', name: 'Implementation', subtasks: Array.from({ length: count }, (_, i) => ({ id: `T${i + 1}`, title: `Step ${i + 1}`, department: 'engineering', dependsOn: i === 0 ? [] : [`T${i}`] })) }],
   }
 }
 function markDone(status) {
   status.status = 'done'; status.progress = 100; status.verification = 'structured'
-  status.acceptance = [{ criterion: `${status.subtaskId} 验收`, result: 'pass', evidence: 'w5' }]
+  status.acceptance = [{ criterion: `${status.subtaskId} acceptance`, result: 'pass', evidence: 'w5' }]
   status.missingArtifacts = []
 }
 function settle(session, plan, statuses) {
@@ -143,25 +143,25 @@ function userMessage(id, text) {
   const statusesB = newPlan.createStatuses(planB)
   statusesB.forEach(markDone)
   settle(session, planB, statusesB)
-  session.append('user/message', userMessage('w5-confirm', '确认把 wp-w5-a 的责任交给 wp-w5-b：逐项覆盖已核对。'))
+  session.append('user/message', userMessage('w5-confirm', 'Confirm handing responsibility for wp-w5-a to wp-w5-b: item-by-item coverage has been checked.'))
   const runtime = newRt.createWorkplanRuntime(makeCtx(), { version: 'w5-write' })
-  const cancelled = await runtime.cancelPlan({ session }, { planId: 'wp-w5-a', reason: '先取消' })
+  const cancelled = await runtime.cancelPlan({ session }, { planId: 'wp-w5-a', reason: 'Cancel first' })
   const superseded = await runtime.cancelPlan({ session }, {
-    planId: 'wp-w5-a', disposition: 'superseded', reason: '责任转移给承接计划',
+    planId: 'wp-w5-a', disposition: 'superseded', reason: 'Responsibility transferred to the successor plan',
     supersededBy: { planId: 'wp-w5-b', mapping: [
-      { from: 'T1', to: 'T1', basis: '同一交付责任' },
-      { from: 'T2', to: 'T2', basis: '同一交付责任' },
+      { from: 'T1', to: 'T1', basis: 'Same delivery responsibility' },
+      { from: 'T2', to: 'T2', basis: 'Same delivery responsibility' },
     ] },
   })
   const envelopes = events.map((e) => newPlan.parseCancelMessage(e.data)).filter((p) => p?.disposition === 'superseded')
   const oldRecord = oldRt.reconstructFromSession(session, 'wp-w5-a')
   /*
-   * 旧读侧看到的是 cancelled（安全降级）。把这份记录按事故路径变成 old runtime
-   * 的 live 记录（旧 cancel 工具对已取消计划是幂等的），再问旧 present 闸门：
-   * 必须拒绝交付——否则「降级为可交付」就不是安全降级。
+   * The old read side sees cancelled (safe downgrade). Turn this record into the old runtime's
+   * live record along the incident path (the old cancel tool is idempotent for an already-cancelled plan), then ask the old present gate:
+   * it must refuse delivery — otherwise "downgraded to deliverable" is not a safe downgrade.
    */
   const oldRuntime = oldRt.createWorkplanRuntime(makeCtx(), { version: 'w5-old-read' })
-  const oldCancel = await oldRuntime.cancelPlan({ session }, { planId: 'wp-w5-a', reason: 'W5 旧读侧复问' })
+  const oldCancel = await oldRuntime.cancelPlan({ session }, { planId: 'wp-w5-a', reason: 'W5 old read-side re-check' })
   const oldPresentMessage = oldRuntime.presentDenialReason({ session })
   const oldPresent = oldPresentMessage
     ? { denied: true, message: oldPresentMessage.slice(0, 140) }
@@ -190,17 +190,16 @@ const sw = result.supersededDowngrade
 ck('1.8.19 reproduces the production denial text', rs.oldMessageMatchesProductionError === true)
 ck('1.8.19 traps the turn: present denied and steer fired', rs.old.presentAfterCancel !== null && rs.old.steers >= 1)
 /*
- * [2.2.x][2026-11-09 T5] 断言 3 判据修订（1.11.0 口径 → 2.2.x 门禁语义；主 Agent G4 裁决选项 B）：
- * 1.11.0 原判据「新版 present 放行且 steer=0」已过期。1.9.1(c6c3a0a) 引入 EVIDENCE_GAP、
- * 1.11.0(71f0b65) 引入跨部门需求闸门后，现行「会话内全部计划一起判」的门禁会先命中日志切片
- * 中兄弟计划 wp-4ad0038f（8/8 done 但 H1–H5 未处置）的证据缺口；2.2.6 的对象感知读取把这段
- * 历史 handoff 正确解析出来，present 返回 EVIDENCE_GAP 正是本版证据门禁的设计语义（非回归）。
- * 新判据：无取消 trap（steers=0）且 present 拒绝码为 EVIDENCE_GAP、拒绝理由为未落实 handoff。
- * 依据与两次实测留档：工作区根目录 _t5_release_execution_20261109/w5-verdict-diagnosis-T5.md。
+ * [2.2.x][2026-11-09 T5] Assertion 3 criteria revision (1.11.0 wording → 2.2.x gate semantics; main agent G4 ruling option B):
+ * The 1.11.0 original criterion "new present allows delivery and steer=0" is outdated. After 1.9.1(c6c3a0a) introduced EVIDENCE_GAP and
+ * 1.11.0(71f0b65) introduced the cross-department requirement gate, the current gate that "judges all plans in the session together" first hits the evidence gap of the sibling plan wp-4ad0038f in the log slice (8/8 done but H1–H5 not handled);
+ * 2.2.6's object-aware reading correctly parses this historical handoff, and present returning EVIDENCE_GAP is exactly the design semantics of this version's evidence gate (not a regression).
+ * New criterion: no cancel trap (steers=0) and the present denial code is EVIDENCE_GAP, with the denial reason being an unfulfilled handoff.
+ * Basis and two actual measurements: workspace root _t5_release_execution_20261109/w5-verdict-diagnosis-T5.md.
  */
 ck('current does not trap: no steer; 2.2.x evidence gate denies present with EVIDENCE_GAP',
    rs.current.steers === 0 && rs.current.presentAfterCancel?.code === 'EVIDENCE_GAP'
-     && (rs.current.presentAfterCancel.message ?? '').includes('需求未落实'))
+     && (rs.current.presentAfterCancel.message ?? '').includes('requirements not fulfilled'))
 ck('current still refuses dispatch on a terminal plan', rs.current.dispatch.code === 'PLAN_CANCELLED')
 ck('superseded write yields one full-coverage envelope', sw.write.superseded === 'superseded' && sw.write.coverage === 'full' && sw.write.envelopes === 1)
 ck('old reader downgrades superseded to cancelled and still refuses', sw.oldReader.phase === 'cancelled' && sw.oldReader.superseded === false && sw.oldPresent.denied === true && sw.oldDispatch.code === 'PLAN_CANCELLED')

@@ -6,7 +6,7 @@
  * DSH stores non-record payloads without complaint, but projections assume the
  * canonical message shape and crash on `event.data.source.kind`:
  *   "Cannot read properties of undefined (reading 'kind')"
- * The GUI reports that as "历史加载失败 / failed to project session".
+ * The GUI reports that as "session history failed to load / failed to project session".
  *
  * What this script does:
  *  - decompresses session.v4.jsonl.zstd (concatenated zstd frames);
@@ -94,7 +94,7 @@ function log(message) {
 }
 
 function oneLine(value) {
-  const text = String(value ?? '').replace(/\s+/g, ' ').trim() || '（无摘要）'
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim() || '(no summary)'
   return text.length <= 120 ? text : `${text.slice(0, 119)}…`
 }
 
@@ -223,6 +223,8 @@ function repairOne(target) {
       throw new Error(`seq ${event.seq}: unsupported malformed user/message (${problem}); refusing to guess a repair`)
     }
     const text = event.data
+    // These patterns match Chinese notice text written by older plugin versions; they stay
+    // verbatim so historical sessions are still attributed correctly.
     const workplanNotice = /^\[dsh-workplan\] 子任务 /.test(text) || /^子任务 .+ 即将到点：/.test(text)
     event.data = {
       id: randomUUID(),

@@ -1,26 +1,26 @@
 # dsh-workplan v11.5.0 (Cumulative 11.1.0 → 11.5.0)
 
-> **中文简介（61字）**：自动把复杂任务拆成小步骤并行干，按难易省钱省Token；遇限流原地续跑不重来，自动验真防遗漏重复，小白也能稳拿高质量成品。
+> **Chinese Summary (61 characters)**: Automatically splits complex tasks into small parallel steps, saving effort and tokens by difficulty; resumes in place on rate limits without starting over; auto-verifies to prevent omissions and duplicates; even beginners can reliably get high-quality deliverables.
 >
 > **English Summary (77 chars)**: Splits big tasks in parallel, saves tokens, resumes limits, verifies outputs.
 
 ---
 
-## 核心升级亮点（通俗版 · v11.1.0 → v11.5.0）
+## Core Upgrade Highlights (Plain-English Version · v11.1.0 → v11.5.0)
 
-- **11.5.0 — 不丢工、不假装完成、不双份叠装**：
-  - 遇到 `429` 限流或短暂网络波动时，通过 `continueChild` **原地热唤醒同一个子会话**继续收尾（并从子会话 `turn/end` 还原真实报错码 `readChildLastTurnError`），复用已有上下文既省 Token，又让子代理以正常完结收尾，彻底消灭 `⊖` 假完成孤儿；
-  - 新增 **DAG 终端车道自动识别**与 **HTML 标题/正文重叠去重护栏**、0-Token `detectDeliverableCorruption` 验损器，严防多套页面结构重复叠装；
-  - 跨车道支持**语义精化等价**（如 `"002555"` 与 `"002555 三七互娱"` 不误报死锁），真实冲突可进归并修补通道统一后过终审；
-  - **严格单调自动对账契约**：阻断后只有真正重新覆写并通过健康验损与全部验收的交付物才允许结项。
-- **11.4.0 — 数据流防抢跑与从零隔离防串味**：
-  - 自动编译读写路径依赖关系，防止终稿抢跑；支持“从零开始”物理隔离沙盒与 `tools.guard` 防偷看历史旧文件；全链路新鲜成果指纹账本 + 整篇分层抽样守恒终审，确保长报告不遗漏中后段细节。
-- **11.3.0 — 睁眼实证审稿、0-Token 跨格式装订与 DSH 0.3.0-rc.1 闭环**：
-  - 审稿前实读硬盘 HTML/JSON/CSV/Markdown 内容；`.csv`/`.tsv`/`.md` 零 Token 自动转码合并 `.json`；单调增量水位记账与真实子会话账本对齐。
-- **11.2.0 — 主动交卷核验、工具面瘦身与按难易精准选档**：
-  - 子任务主动调用 `dsh_workplan_report` 当场核验、热上下文补齐；按任务画像最小白名单裁剪无关工具；按每道子任务实际难度独立挑选推理档位，并用 AIMD 退避替代盲目升档。
-- **11.1.0 — 先理解再自适应拆解**：
-  - 放弃死板分段，先充分理解需求再按真实结构拆分为 `1–16` 个自适应工作包与并行车道，一次规划完成并由插件直接读盘机审。
+- **11.5.0 — No lost work, no fake completion, no double-stacked assembly**:
+  - On a `429` rate limit or brief network flap, `continueChild` **hot-resumes the same child session in place** to finish (and restores the real error code from the child session's `turn/end` via `readChildLastTurnError`). Reusing existing context saves tokens and lets the sub-agent end normally, completely eliminating `⊖` false-completion orphans;
+  - Adds **automatic DAG terminal-lane detection**, an **HTML title/body overlap dedup guard**, and a 0-Token `detectDeliverableCorruption` corruption detector to prevent multiple page structures from being stacked;
+  - Cross-lane support for **semantic refinement equivalence** (e.g. `"002555"` and `"002555 37 Interactive Entertainment"` do not falsely report a deadlock); real conflicts go through the merge repair channel and then final review;
+  - **Strict monotonic auto-reconciliation contract**: after an intervention, only a deliverable that is truly rewritten and passes the health check and all acceptance checks may close the plan.
+- **11.4.0 — Data-flow anti-race and fresh-start isolation**:
+  - Automatically compiles read/write path dependencies to prevent final drafts from racing ahead; supports a "start from scratch" physically isolated sandbox and `tools.guard` to prevent peeking at old files; a full-chain fresh-artifact fingerprint ledger + stratified whole-document sampled conservation final review ensures long reports do not omit mid- and late-section details.
+- **11.3.0 — File-grounded review, 0-Token cross-format binding, and DSH 0.3.0-rc.1 closed loop**:
+  - Reads actual HTML/JSON/CSV/Markdown content from disk before review; `.csv`/`.tsv`/`.md` are auto-transcoded and merged into `.json` at zero tokens; monotonic incremental watermark accounting aligns with the real child-session ledger.
+- **11.2.0 — Active submission verification, tool-surface slimming, and accurate difficulty-based tier selection**:
+  - Subtasks actively call `dsh_workplan_report` for on-the-spot verification and hot-context completion; irrelevant tools are trimmed by a minimal whitelist based on the task profile; each subtask's reasoning tier is selected independently by its actual difficulty, with AIMD backoff replacing blind escalation.
+- **11.1.0 — Understand first, then adaptively decompose**:
+  - Abandons rigid segmentation; first fully understands the requirements, then splits them by real structure into `1–16` adaptive work packages and parallel lanes, completing planning in one pass with direct on-disk machine review by the plugin.
 
 ## What's Improved (v11.1.0 → v11.5.0)
 

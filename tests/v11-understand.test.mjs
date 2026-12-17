@@ -1,4 +1,4 @@
-// 11.2.0 阶段一：两阶段 EVI 深度理解、零 token 工作区侦察、语义去重与惰性蓝图单元测试。
+// 11.2.0 Phase 1: unit tests for two-stage EVI deep understanding, zero-token workspace recon, semantic dedupe, and the lazy blueprint.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ import { runPlan10 } from '../lib/engine/scheduler.js';
 import { WorkplanService10 } from '../lib/engine/service.js';
 import { fakeCtx, makeAgent, planPayload } from './v11-helpers.mjs';
 
-test('EVI 创新 1：reconWorkspace 零 token 快速扫描目录、package.json 与已有产物并跳过敏感隐藏目录', () => {
+test('EVI Innovation 1: reconWorkspace quickly scans directories, package.json, and existing artifacts with zero tokens while skipping sensitive hidden directories', () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp-recon-'));
   try {
     mkdirSync(join(dir, '.git'), { recursive: true });
@@ -26,7 +26,7 @@ test('EVI 创新 1：reconWorkspace 零 token 快速扫描目录、package.json 
     mkdirSync(join(dir, 'src'), { recursive: true });
     mkdirSync(join(dir, 'out'), { recursive: true });
     writeFileSync(join(dir, '.secret'), 'hidden', 'utf8');
-    writeFileSync(join(dir, 'notes.md'), '已有背景笔记', 'utf8');
+    writeFileSync(join(dir, 'notes.md'), 'existing background notes', 'utf8');
     writeFileSync(
       join(dir, 'package.json'),
       JSON.stringify({ name: 'demo-app', type: 'module', scripts: { test: 'node --test' } }),
@@ -34,12 +34,12 @@ test('EVI 创新 1：reconWorkspace 零 token 快速扫描目录、package.json 
     );
     writeFileSync(join(dir, 'out/old-report.html'), '<html></html>', 'utf8');
 
-    const summary = reconWorkspace(dir, '结合 notes.md 分析数据');
+    const summary = reconWorkspace(dir, 'Analyze the data using notes.md');
     assert.ok(summary.includes('notes.md'));
-    assert.ok(summary.includes('文件预览（notes.md）：已有背景笔记'));
+    assert.ok(summary.includes('File preview (notes.md): existing background notes'));
     assert.ok(summary.includes('src/'));
     assert.ok(summary.includes('demo-app'));
-    assert.ok(summary.includes('out/ 已有：old-report.html'));
+    assert.ok(summary.includes('out/ already has: old-report.html'));
     assert.equal(summary.includes('.git'), false);
     assert.equal(summary.includes('node_modules'), false);
     assert.equal(summary.includes('.secret'), false);
@@ -48,42 +48,42 @@ test('EVI 创新 1：reconWorkspace 零 token 快速扫描目录、package.json 
   }
 });
 
-test('EVI 创新 2：detectTemporalFacts 仅提供客观时间线索 + dedupeQuestions 语义去重杜绝撞车提问', () => {
+test('EVI Innovation 2: detectTemporalFacts only provides objective time clues + dedupeQuestions semantically deduplicates colliding questions', () => {
   const now = Date.UTC(2026, 11, 13);
-  const clues = detectTemporalFacts('分析 002555 从 2026-12-14 到 2026-12-31 的每个交易日走势', now);
+  const clues = detectTemporalFacts('Analyze 002555 37 Interactive Entertainment daily trading trend from 2026-12-14 to 2026-12-31', now);
   assert.equal(clues.length, 1);
-  assert.match(clues[0], /2026-12-14 至 2026-12-31/);
-  assert.match(clues[0], /客观时间事实/);
+  assert.match(clues[0], /2026-12-14 to 2026-12-31/);
+  assert.match(clues[0], /Objective time fact/);
 
   const deduped = dedupeQuestions([
     {
       id: 'q1',
-      question: '12-14至12-31均为未来日期、实际价格不可得，采用哪种预测口径与精细度？',
-      whyMatters: '决定输出是三情景区间+概率还是单路径推演',
-      options: ['三情景区间+概率（推荐）', '仅最可能情景'],
-      default: '三情景区间+概率（推荐）',
+      question: '12-14 through 12-31 are all future dates and actual prices are unavailable; which projection methodology and granularity should be used?',
+      whyMatters: 'Determines whether the output is a three-scenario range + probabilities or a single-path projection',
+      options: ['Three-scenario range + probabilities (Recommended)', 'Most likely scenario only'],
+      default: 'Three-scenario range + probabilities (Recommended)',
     },
     {
       id: 'q2',
-      question: '12-14至12-31均为未来日期、实际价格不可得，预测采用哪种口径与精细度？',
-      options: ['三情景区间'],
-      default: '三情景区间',
+      question: '12-14 through 12-31 are all future dates and actual prices are unavailable; which methodology and granularity should the projection use?',
+      options: ['Three-scenario range'],
+      default: 'Three-scenario range',
     },
     {
       id: 'q3',
-      question: '您目前是否已持有该股票，更偏短线操作还是中线防守？',
-      whyMatters: '直接决定买卖建议里的仓位与止损文案写法',
-      options: ['暂未持仓（推荐）', '已持仓'],
-      default: '暂未持仓（推荐）',
+      question: 'Do you currently hold this stock, and do you lean toward short-term trading or medium-term defense?',
+      whyMatters: 'Directly determines how position sizing and stop-loss wording are written in the buy/sell advice',
+      options: ['No position yet (Recommended)', 'Already holding'],
+      default: 'No position yet (Recommended)',
     },
   ]);
 
-  assert.equal(deduped.length, 2, '高度重合的两个未来日期题必须被语义合并为一题');
+  assert.equal(deduped.length, 2, 'Two highly overlapping future-date questions must be merged semantically into one');
   assert.equal(deduped[0].id, 'q1');
   assert.equal(deduped[1].id, 'q3');
 });
 
-test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提前浪费草图 Token，答完后一次画终稿并传 detail', async () => {
+test('EVI Innovation 3: two-stage lazy blueprint — when phase 1 has questions, never waste draft tokens early; after the answers, draw the final blueprint once and pass detail', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp-lazy-evi-'));
   try {
     writeFileSync(join(cwd, 'existing-data.csv'), 'date,close\n2026-12-11,15.2\n', 'utf8');
@@ -91,80 +91,80 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
 
     const ctx = fakeCtx(cwd, {
       understandJson: JSON.stringify({
-        intent: '生成三七互娱2026年12月未来交易日iPhone可读分析报告',
-        understanding: '用户想用零基础能看懂的语言，了解三七互娱到年底前每个交易日的可能走势与对应操作区间。',
-        assumptions: ['按2026-12-11真实收盘为起点'],
+        intent: 'Generate an iPhone-readable analysis report for 37 Interactive Entertainment future trading days in December 2026',
+        understanding: 'The user wants to understand 37 Interactive Entertainment possible price movement and corresponding action ranges for each trading day through year-end, in language a complete beginner can understand.',
+        assumptions: ['Start from the actual close on 2026-12-11'],
         questions: [
           {
             id: 'q1',
-            question: '您目前是否已持股、更偏保守还是稳健进取？',
-            whyMatters: '这会直接改变报告里买卖参考价和风险提醒的语气与重点。',
-            options: ['暂未持股，想找安全买点（推荐）', '已持股，关注止盈止损'],
-            default: '暂未持股，想找安全买点（推荐）',
+            question: 'Do you currently hold shares, and are you more conservative or balanced-growth oriented?',
+            whyMatters: 'This directly changes the reference buy/sell prices and the tone and focus of risk warnings in the report.',
+            options: ['No position yet; looking for a safe entry point (Recommended)', 'Already holding; focused on take-profit and stop-loss'],
+            default: 'No position yet; looking for a safe entry point (Recommended)',
           },
           {
             id: 'q2',
-            question: '未来交易日尚未发生，希望怎样展示每天走势与概率？',
-            whyMatters: '决定每个交易日只给单一猜想价格，还是给乐观/中性/悲观三档区间与概率。',
-            options: ['三情景价格区间+概率+大白话解读（推荐）', '只看最可能的一条路径'],
-            default: '三情景价格区间+概率+大白话解读（推荐）',
+            question: 'Future trading days have not happened yet; how would you like each day\'s movement and probability to be shown?',
+            whyMatters: 'Determines whether each trading day gets a single speculative price or optimistic/neutral/pessimistic ranges with probabilities.',
+            options: ['Three-scenario price ranges + probabilities + plain-language explanation (Recommended)', 'Show only the most likely path'],
+            default: 'Three-scenario price ranges + probabilities + plain-language explanation (Recommended)',
           },
         ],
       }),
       planJson: planPayload({
         requirements: [
-          { id: 'R1', text: '历史数据收集' },
-          { id: 'R2', text: '三情景推演HTML报告' },
+          { id: 'R1', text: 'Historical data collection' },
+          { id: 'R2', text: 'Three-case projection HTML report' },
         ],
         packages: [
           {
-            title: '三七互娱报告',
-            goal: '生成完整HTML报告',
+            title: '37 Interactive Entertainment report',
+            goal: 'Generate a complete HTML report',
             deliverable: 'out/report.html',
             readOnly: false,
             taskKind: 'doc',
             workload: 'medium',
             difficulty: 3,
             effort: 'medium',
-            effortWhy: '汇总与排版',
+            effortWhy: 'Aggregation and layout',
             covers: ['R1', 'R2'],
             inputs: [],
-            acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+            acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
             quality: [],
-            steps: ['收集与推演', '汇总报告'],
+            steps: ['Collect and project', 'Summarize the report'],
             dependsOn: [],
             lanes: [
               {
-                title: '行情采集',
-                goal: '采集历史收盘数据',
+                title: 'Market data collection',
+                goal: 'Collect historical closing data',
                 deliverable: 'out/data.json',
                 readOnly: true,
                 taskKind: 'data',
                 workload: 'small',
                 difficulty: 1,
                 effort: 'low',
-                effortWhy: '简单查询',
+                effortWhy: 'Simple lookup',
                 covers: ['R1'],
                 inputs: [],
-                acceptance: [{ text: '数据核对通过' }],
+                acceptance: [{ text: 'Data verification passed' }],
                 quality: [],
-                steps: ['查收盘'],
+                steps: ['Check closing prices'],
               },
               {
-                title: 'HTML渲染',
-                goal: '输出单文件报告',
+                title: 'HTML rendering',
+                goal: 'Output a single-file report',
                 deliverable: 'out/report.html',
                 readOnly: false,
                 taskKind: 'doc',
                 workload: 'medium',
                 difficulty: 3,
                 effort: 'high',
-                effortWhy: '交互排版与通俗解读',
+                effortWhy: 'Interactive layout and plain-language explanation',
                 covers: ['R2'],
                 inputs: [],
-                acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+                acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
                 quality: [],
-                steps: ['渲染页面'],
+                steps: ['Render the page'],
               },
             ],
           },
@@ -174,8 +174,8 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
         seenAskRequest = request;
         return {
           answers: [
-            { id: 'q1', selected: ['暂未持股，想找安全买点（推荐）'] },
-            { id: 'q2', selected: ['三情景价格区间+概率+大白话解读（推荐）'] },
+            { id: 'q1', selected: ['No position yet; looking for a safe entry point (Recommended)'] },
+            { id: 'q2', selected: ['Three-scenario price ranges + probabilities + plain-language explanation (Recommended)'] },
           ],
         };
       },
@@ -186,25 +186,25 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
     const decision = await service.planTask({
       sessionId: 's-lazy',
       agent,
-      task: '分析002555三七互娱2026-12-14到12-31走势并给iPhone报告',
+      task: 'Analyze 37 Interactive Entertainment (002555) from 2026-12-14 to 12-31 and produce an iPhone report',
       mode: 'force',
     });
 
     assert.ok(decision.plan);
     assert.equal(decision.plan.state, 'awaiting-confirm');
-    assert.equal(decision.plan.blueprintPending, true, '必须启用惰性蓝图标记');
-    assert.ok(decision.plan.deepUnderstanding?.includes('零基础'));
+    assert.equal(decision.plan.blueprintPending, true, 'The lazy blueprint flag must be enabled');
+    assert.ok(decision.plan.deepUnderstanding?.includes('complete beginner'));
     assert.ok(decision.plan.workspaceRecon?.includes('existing-data.csv'));
 
-    // 关键验证：阶段一提问必须把工作区现状喂给大模型，且此时绝不能提前调用任务规划器画作废草图！
-    const understandPrompts = ctx.prompts.filter((p) => p.includes('任务理解与需求澄清专家'));
-    const plannerPromptsBeforeAnswer = ctx.prompts.filter((p) => p.includes('任务规划器'));
+    // Key verification: phase 1 questions must feed the current workspace state to the model, and the Task Planner must not be called early to draw a throwaway draft!
+    const understandPrompts = ctx.prompts.filter((p) => p.includes('Task Understanding and Requirements Clarification Expert'));
+    const plannerPromptsBeforeAnswer = ctx.prompts.filter((p) => p.includes('Task Planner'));
     assert.equal(understandPrompts.length, 1);
     assert.ok(understandPrompts[0].includes('existing-data.csv'));
-    assert.ok(understandPrompts[0].includes('客观时间事实'));
-    assert.equal(plannerPromptsBeforeAnswer.length, 0, '答复前绝不能提前浪费 token 画第一版草图');
+    assert.ok(understandPrompts[0].includes('Objective time fact'));
+    assert.equal(plannerPromptsBeforeAnswer.length, 0, 'Before the answers, never waste tokens drawing a first draft');
 
-    // 答复后一次性进入阶段二画出终稿蓝图，并把 whyMatters 注入原生问答卡 detail
+    // After the answers, enter phase 2 once to draw the final blueprint and inject whyMatters into the native question card detail
     const asked = await service.askClarifications({
       sessionId: 's-lazy',
       planId: decision.plan.planId,
@@ -212,11 +212,11 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
       autoRun: false,
     });
     assert.equal(asked.ok, true);
-    assert.equal(seenAskRequest.questions[0].detail, '这会直接改变报告里买卖参考价和风险提醒的语气与重点。');
+    assert.equal(seenAskRequest.questions[0].detail, 'This directly changes the reference buy/sell prices and the tone and focus of risk warnings in the report.');
 
-    const plannerPromptsAfterAnswer = ctx.prompts.filter((p) => p.includes('任务规划器'));
-    assert.equal(plannerPromptsAfterAnswer.length, 1, '答复后必须只调用一次任务规划器出终稿');
-    assert.ok(plannerPromptsAfterAnswer[0].includes('阶段一深度理解'));
+    const plannerPromptsAfterAnswer = ctx.prompts.filter((p) => p.includes('Task Planner'));
+    assert.equal(plannerPromptsAfterAnswer.length, 1, 'After the answers, the Task Planner must be called exactly once to produce the final blueprint');
+    assert.ok(plannerPromptsAfterAnswer[0].includes('Stage 1 deep understanding'));
     assert.ok(plannerPromptsAfterAnswer[0].includes('existing-data.csv'));
 
     const saved = service.store.load(decision.plan.planId);
@@ -228,71 +228,71 @@ test('EVI 创新 3：两阶段惰性蓝图 —— 阶段一有疑问时绝不提
   }
 });
 
-test('EVI 创新 4：清晰任务默认零打扰直出蓝图；明确要求“先问再开工”时弹深度理解确认卡', async () => {
+test('EVI Innovation 4: clear tasks get a blueprint immediately with zero interruptions by default; when the user explicitly asks to "ask before starting," show the deep-understanding confirmation card', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp-clear-evi-'));
   try {
-    // A) 普通清晰任务 → 0 问题，直接进阶段二出图
+    // A) Normal clear task → 0 questions, go straight to phase 2 and produce the blueprint
     const ctxClear = fakeCtx(cwd, {
       understandJson: JSON.stringify({
-        intent: '写北京上海对比报告',
-        understanding: '需要收集北京与上海的数据并合并为一份对比报告。',
-        assumptions: ['默认输出到 out/final.md'],
+        intent: 'Write a Beijing-Shanghai comparison report',
+        understanding: 'Need to collect data for Beijing and Shanghai and merge it into one comparison report.',
+        assumptions: ['Output to out/final.md by default'],
         questions: [],
       }),
       planJson: planPayload({
         requirements: [
-          { id: 'R1', text: '历史数据收集' },
-          { id: 'R2', text: '三情景推演HTML报告' },
+          { id: 'R1', text: 'Historical data collection' },
+          { id: 'R2', text: 'Three-case projection HTML report' },
         ],
         packages: [
           {
-            title: '三七互娱报告',
-            goal: '生成完整HTML报告',
+            title: '37 Interactive Entertainment report',
+            goal: 'Generate a complete HTML report',
             deliverable: 'out/report.html',
             readOnly: false,
             taskKind: 'doc',
             workload: 'medium',
             difficulty: 3,
             effort: 'medium',
-            effortWhy: '汇总与排版',
+            effortWhy: 'Aggregation and layout',
             covers: ['R1', 'R2'],
             inputs: [],
-            acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+            acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
             quality: [],
-            steps: ['收集与推演', '汇总报告'],
+            steps: ['Collect and project', 'Summarize the report'],
             dependsOn: [],
             lanes: [
               {
-                title: '行情采集',
-                goal: '采集历史收盘数据',
+                title: 'Market data collection',
+                goal: 'Collect historical closing data',
                 deliverable: 'out/data.json',
                 readOnly: true,
                 taskKind: 'data',
                 workload: 'small',
                 difficulty: 1,
                 effort: 'low',
-                effortWhy: '简单查询',
+                effortWhy: 'Simple lookup',
                 covers: ['R1'],
                 inputs: [],
-                acceptance: [{ text: '数据核对通过' }],
+                acceptance: [{ text: 'Data verification passed' }],
                 quality: [],
-                steps: ['查收盘'],
+                steps: ['Check closing prices'],
               },
               {
-                title: 'HTML渲染',
-                goal: '输出单文件报告',
+                title: 'HTML rendering',
+                goal: 'Output a single-file report',
                 deliverable: 'out/report.html',
                 readOnly: false,
                 taskKind: 'doc',
                 workload: 'medium',
                 difficulty: 3,
                 effort: 'high',
-                effortWhy: '交互排版与通俗解读',
+                effortWhy: 'Interactive layout and plain-language explanation',
                 covers: ['R2'],
                 inputs: [],
-                acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+                acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
                 quality: [],
-                steps: ['渲染页面'],
+                steps: ['Render the page'],
               },
             ],
           },
@@ -303,75 +303,75 @@ test('EVI 创新 4：清晰任务默认零打扰直出蓝图；明确要求“�
     const d1 = await svcClear.planTask({
       sessionId: 's-clear',
       agent: makeAgent(cwd),
-      task: '请写一份北京上海对比报告',
+      task: 'Please write a Beijing-Shanghai comparison report',
       mode: 'force',
     });
     assert.equal(d1.plan.state, 'ready');
     assert.equal(d1.plan.pendingQuestions.length, 0);
-    assert.equal(ctxClear.prompts.filter((p) => p.includes('任务规划器')).length, 1);
+    assert.equal(ctxClear.prompts.filter((p) => p.includes('Task Planner')).length, 1);
 
-    // B) 用户明确要求“不清楚必须先问再开始”，模型判定已清晰时 → 弹 1 张含深度理解的确认卡
+    // B) The user explicitly asks to "ask first if anything is unclear" and the model judges the task clear → show 1 confirmation card with the deep understanding
     const ctxConfirm = fakeCtx(cwd, {
       understandJson: JSON.stringify({
-        intent: '写北京上海对比报告',
-        understanding: '我会对比北京与上海的核心指标，用大白话写成报告后交给您。',
-        assumptions: ['采用最新公开口径对比两城指标'],
+        intent: 'Write a Beijing-Shanghai comparison report',
+        understanding: 'I will compare the core metrics of Beijing and Shanghai and write them up in plain language in a report for you.',
+        assumptions: ['Use the latest publicly available definitions to compare the two cities\' metrics'],
         questions: [],
       }),
       planJson: planPayload({
         requirements: [
-          { id: 'R1', text: '历史数据收集' },
-          { id: 'R2', text: '三情景推演HTML报告' },
+          { id: 'R1', text: 'Historical data collection' },
+          { id: 'R2', text: 'Three-case projection HTML report' },
         ],
         packages: [
           {
-            title: '三七互娱报告',
-            goal: '生成完整HTML报告',
+            title: '37 Interactive Entertainment report',
+            goal: 'Generate a complete HTML report',
             deliverable: 'out/report.html',
             readOnly: false,
             taskKind: 'doc',
             workload: 'medium',
             difficulty: 3,
             effort: 'medium',
-            effortWhy: '汇总与排版',
+            effortWhy: 'Aggregation and layout',
             covers: ['R1', 'R2'],
             inputs: [],
-            acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+            acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
             quality: [],
-            steps: ['收集与推演', '汇总报告'],
+            steps: ['Collect and project', 'Summarize the report'],
             dependsOn: [],
             lanes: [
               {
-                title: '行情采集',
-                goal: '采集历史收盘数据',
+                title: 'Market data collection',
+                goal: 'Collect historical closing data',
                 deliverable: 'out/data.json',
                 readOnly: true,
                 taskKind: 'data',
                 workload: 'small',
                 difficulty: 1,
                 effort: 'low',
-                effortWhy: '简单查询',
+                effortWhy: 'Simple lookup',
                 covers: ['R1'],
                 inputs: [],
-                acceptance: [{ text: '数据核对通过' }],
+                acceptance: [{ text: 'Data verification passed' }],
                 quality: [],
-                steps: ['查收盘'],
+                steps: ['Check closing prices'],
               },
               {
-                title: 'HTML渲染',
-                goal: '输出单文件报告',
+                title: 'HTML rendering',
+                goal: 'Output a single-file report',
                 deliverable: 'out/report.html',
                 readOnly: false,
                 taskKind: 'doc',
                 workload: 'medium',
                 difficulty: 3,
                 effort: 'high',
-                effortWhy: '交互排版与通俗解读',
+                effortWhy: 'Interactive layout and plain-language explanation',
                 covers: ['R2'],
                 inputs: [],
-                acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+                acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
                 quality: [],
-                steps: ['渲染页面'],
+                steps: ['Render the page'],
               },
             ],
           },
@@ -382,37 +382,37 @@ test('EVI 创新 4：清晰任务默认零打扰直出蓝图；明确要求“�
     const d2 = await svcConfirm.planTask({
       sessionId: 's-confirm',
       agent: makeAgent(cwd),
-      task: '请写一份北京上海对比报告。如果有不清楚的地方必须先询问用户得到明确答复后才能开始！',
+      task: 'Please write a Beijing-Shanghai comparison report. If anything is unclear, you must first ask the user and get an explicit answer before starting!',
       mode: 'force',
     });
     assert.equal(d2.plan.state, 'awaiting-confirm');
     assert.equal(d2.plan.blueprintPending, true);
     assert.equal(d2.plan.clarification.length, 1);
     assert.equal(d2.plan.clarification[0].id, 'confirm_scope');
-    assert.match(d2.plan.clarification[0].question, /用大白话写成报告/);
+    assert.match(d2.plan.clarification[0].question, /plain language/);
     assert.ok(d2.plan.clarification[0].whyMatters);
-    assert.equal(ctxConfirm.prompts.filter((p) => p.includes('任务规划器')).length, 0);
+    assert.equal(ctxConfirm.prompts.filter((p) => p.includes('Task Planner')).length, 0);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问，之后一次画图并合并两轮回答', async () => {
+test('EVI Innovation 5: a custom pivot in the user\'s first-round answer triggers at most 1 round of minimal follow-up questions, then one blueprint and the two rounds of answers are merged', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp-followup-evi-'));
   try {
     let askCallCount = 0;
     const ctx = fakeCtx(cwd, {
       understandJson: JSON.stringify({
-        intent: '制定方案',
-        understanding: '需要明确目标输出形态。',
+        intent: 'Create a plan',
+        understanding: 'Need to clarify the desired output format.',
         assumptions: [],
         questions: [
           {
             id: 'q1',
-            question: '希望输出什么格式？',
-            whyMatters: '决定后续排版与交付方式。',
-            options: ['单文件HTML（推荐）', 'Markdown文档'],
-            default: '单文件HTML（推荐）',
+            question: 'What format would you like for the output?',
+            whyMatters: 'Determines the later layout and delivery method.',
+            options: ['Single-file HTML (Recommended)', 'Markdown document'],
+            default: 'Single-file HTML (Recommended)',
           },
         ],
       }),
@@ -420,67 +420,67 @@ test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问�
         questions: [
           {
             id: 'f1',
-            question: '您补充希望做成微信长图海报，希望重点突出图表还是文字解读？',
-            whyMatters: '决定长图排版比例与字号大小。',
-            options: ['图表为主、文字精简（推荐）', '文字详细解释为主'],
-            default: '图表为主、文字精简（推荐）',
+            question: 'You added that you want a WeChat long-image poster; should the focus be on charts or on written explanation?',
+            whyMatters: 'Determines the long-image layout proportions and font sizes.',
+            options: ['Charts primary, concise text (Recommended)', 'Detailed written explanation primary'],
+            default: 'Charts primary, concise text (Recommended)',
           },
         ],
       }),
       planJson: planPayload({
         requirements: [
-          { id: 'R1', text: '历史数据收集' },
-          { id: 'R2', text: '三情景推演HTML报告' },
+          { id: 'R1', text: 'Historical data collection' },
+          { id: 'R2', text: 'Three-case projection HTML report' },
         ],
         packages: [
           {
-            title: '三七互娱报告',
-            goal: '生成完整HTML报告',
+            title: '37 Interactive Entertainment report',
+            goal: 'Generate a complete HTML report',
             deliverable: 'out/report.html',
             readOnly: false,
             taskKind: 'doc',
             workload: 'medium',
             difficulty: 3,
             effort: 'medium',
-            effortWhy: '汇总与排版',
+            effortWhy: 'Aggregation and layout',
             covers: ['R1', 'R2'],
             inputs: [],
-            acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+            acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
             quality: [],
-            steps: ['收集与推演', '汇总报告'],
+            steps: ['Collect and project', 'Summarize the report'],
             dependsOn: [],
             lanes: [
               {
-                title: '行情采集',
-                goal: '采集历史收盘数据',
+                title: 'Market data collection',
+                goal: 'Collect historical closing data',
                 deliverable: 'out/data.json',
                 readOnly: true,
                 taskKind: 'data',
                 workload: 'small',
                 difficulty: 1,
                 effort: 'low',
-                effortWhy: '简单查询',
+                effortWhy: 'Simple lookup',
                 covers: ['R1'],
                 inputs: [],
-                acceptance: [{ text: '数据核对通过' }],
+                acceptance: [{ text: 'Data verification passed' }],
                 quality: [],
-                steps: ['查收盘'],
+                steps: ['Check closing prices'],
               },
               {
-                title: 'HTML渲染',
-                goal: '输出单文件报告',
+                title: 'HTML rendering',
+                goal: 'Output a single-file report',
                 deliverable: 'out/report.html',
                 readOnly: false,
                 taskKind: 'doc',
                 workload: 'medium',
                 difficulty: 3,
                 effort: 'high',
-                effortWhy: '交互排版与通俗解读',
+                effortWhy: 'Interactive layout and plain-language explanation',
                 covers: ['R2'],
                 inputs: [],
-                acceptance: [{ text: '报告存在', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
+                acceptance: [{ text: 'Report exists', check: { kind: 'file', path: 'out/report.html', minBytes: 10 } }],
                 quality: [],
-                steps: ['渲染页面'],
+                steps: ['Render the page'],
               },
             ],
           },
@@ -489,9 +489,9 @@ test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问�
       ask: async () => {
         askCallCount += 1;
         if (askCallCount === 1) {
-          return { answers: [{ id: 'q1', selected: [], custom: '我要改成手机微信长图海报' }] };
+          return { answers: [{ id: 'q1', selected: [], custom: 'I want to change it to a mobile WeChat long-image poster' }] };
         }
-        return { answers: [{ id: 'f1', selected: ['图表为主、文字精简（推荐）'] }] };
+        return { answers: [{ id: 'f1', selected: ['Charts primary, concise text (Recommended)'] }] };
       },
     });
 
@@ -500,7 +500,7 @@ test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问�
     const decision = await service.planTask({
       sessionId: 's-followup',
       agent,
-      task: '帮我制作一份季度总结方案',
+      task: 'Help me create a quarterly summary plan',
       mode: 'force',
     });
 
@@ -512,36 +512,36 @@ test('EVI 创新 5：用户首轮自定义改向触发最多 1 轮极简追问�
     });
 
     assert.equal(asked.ok, true);
-    assert.equal(askCallCount, 2, '自定义新分叉后最多只允许追加 1 轮极简追问');
-    assert.equal(ctx.prompts.filter((p) => p.includes('是否引入了')).length, 1);
-    assert.equal(ctx.prompts.filter((p) => p.includes('任务规划器')).length, 1);
+    assert.equal(askCallCount, 2, 'After a custom new fork, at most 1 additional round of minimal follow-up questions is allowed');
+    assert.equal(ctx.prompts.filter((p) => p.includes('brand-new major fork')).length, 1);
+    assert.equal(ctx.prompts.filter((p) => p.includes('Task Planner')).length, 1);
 
     const saved = service.store.load(decision.plan.planId);
     assert.equal(saved.state, 'ready');
     assert.equal(saved.clarificationRound, 1);
     assert.equal(saved.answers.length, 2);
-    assert.equal(saved.answers[0].answer, '我要改成手机微信长图海报');
-    assert.equal(saved.answers[1].answer, '图表为主、文字精简（推荐）');
+    assert.equal(saved.answers[0].answer, 'I want to change it to a mobile WeChat long-image poster');
+    assert.equal(saved.answers[1].answer, 'Charts primary, concise text (Recommended)');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('EVI 创新 6：assembleHtmlChunks 智能识别完整 HTML 外壳并把片段 style/div/script 安全注入对应槽位', () => {
+test('EVI Innovation 6: assembleHtmlChunks detects a complete HTML shell and safely injects fragment style/div/script blocks into the matching slots', () => {
   const merged = assembleHtmlChunks([
     {
       lane: 'L2.1',
       path: 'out/fragments/report_scenarios.html',
       bytes: 120,
       parsed: false,
-      text: '<style>.sc-card{color:#111}</style>\n<div class="sc-card">基准情景内容</div>',
+      text: '<style>.sc-card{color:#111}</style>\n<div class="sc-card">Baseline scenario content</div>',
     },
     {
       lane: 'L2.2',
       path: 'out/fragments/report_risks.html',
       bytes: 120,
       parsed: false,
-      text: '<style>.rk-item{color:#b91c1c}</style>\n<section class="rk-list">风险清单正文</section>\n<script>console.log("ok")</script>',
+      text: '<style>.rk-item{color:#b91c1c}</style>\n<section class="rk-list">Risk list body</section>\n<script>console.log("ok")</script>',
     },
     {
       lane: 'L2.4',
@@ -551,7 +551,7 @@ test('EVI 创新 6：assembleHtmlChunks 智能识别完整 HTML 外壳并把片�
       text: [
         '<!DOCTYPE html>',
         '<html lang="zh-CN">',
-        '<head><title>报告</title></head>',
+        '<head><title>Report</title></head>',
         '<body>',
         '<main>',
         '<div id="slot-scenarios"><!-- placeholder --></div>',
@@ -563,35 +563,35 @@ test('EVI 创新 6：assembleHtmlChunks 智能识别完整 HTML 外壳并把片�
     },
   ]);
 
-  assert.match(merged, /^<!DOCTYPE html>/i, '合并结果必须以 <!DOCTYPE html> 开头，绝不能把 style 裸拼在最前');
+  assert.match(merged, /^<!DOCTYPE html>/i, 'The merged result must start with <!DOCTYPE html>; style must never be concatenated bare at the very front');
   const headClose = merged.indexOf('</head>');
-  assert.ok(merged.indexOf('.sc-card{color:#111}') < headClose, '片段样式必须注入 </head> 之前');
+  assert.ok(merged.indexOf('.sc-card{color:#111}') < headClose, 'Fragment styles must be injected before </head>');
   assert.ok(merged.indexOf('.rk-item{color:#b91c1c}') < headClose);
-  assert.ok(merged.includes('<div id="slot-scenarios">\n<div class="sc-card">基准情景内容</div>\n</div>'));
-  assert.ok(merged.includes('<div id="slot-risks">\n<section class="rk-list">风险清单正文</section>\n</div>'));
+  assert.ok(merged.includes('<div id="slot-scenarios">\n<div class="sc-card">Baseline scenario content</div>\n</div>'));
+  assert.ok(merged.includes('<div id="slot-risks">\n<section class="rk-list">Risk list body</section>\n</div>'));
   const bodyClose = merged.indexOf('</body>');
   assert.ok(merged.indexOf('<script>console.log("ok")</script>') < bodyClose);
 });
 
-test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1 次修补并复审通过，不再直接判死刑', async () => {
+test('EVI Innovation 7: when a merge node fails its first independent review, automatically trigger 1 repair and pass re-review instead of immediately condemning it', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wp-merge-judge-repair-'));
   try {
     const plan = createPlan10({
       sessionId: 's-judge-repair',
       cwd: dir,
-      task: '合并双车道 HTML 报告并通过独立评审',
-      intent: '测试归并评审返修',
+      task: 'Merge the two-lane HTML report and pass independent review',
+      intent: 'Test merge review repair',
       requirements: [
-        { id: 'R1', text: '章节一', source: 'user' },
-        { id: 'R2', text: '章节二', source: 'user' },
+        { id: 'R1', text: 'Chapter 1', source: 'user' },
+        { id: 'R2', text: 'Chapter 2', source: 'user' },
       ],
       packages: [
         {
-          title: '合并报告',
-          goal: '产出 out/final.html',
+          title: 'Merged report',
+          goal: 'Produce out/final.html',
           inputs: [],
           deliverable: 'out/final.html',
-          acceptance: [{ id: 'A1', text: 'out/final.html 存在' }],
+          acceptance: [{ id: 'A1', text: 'out/final.html exists' }],
           quality: [],
           readOnly: false,
           workload: 'small',
@@ -606,11 +606,11 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
           dependsOnLanes: [],
           lanes: [
             {
-              title: '章节1',
-              goal: '写章节1',
+              title: 'Chapter 1',
+              goal: 'Write Chapter 1',
               inputs: [],
               deliverable: 'out/p1.html',
-              acceptance: [{ id: 'A1', text: '完成1' }],
+              acceptance: [{ id: 'A1', text: 'Complete 1' }],
               quality: [],
               readOnly: false,
               workload: 'small',
@@ -623,11 +623,11 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
               dependsOnLanes: [],
             },
             {
-              title: '章节2',
-              goal: '写章节2',
+              title: 'Chapter 2',
+              goal: 'Write Chapter 2',
               inputs: [],
               deliverable: 'out/p2.html',
-              acceptance: [{ id: 'A1', text: '完成2' }],
+              acceptance: [{ id: 'A1', text: 'Complete 2' }],
               quality: [],
               readOnly: false,
               workload: 'small',
@@ -668,13 +668,13 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
               usage: { requests: 1, inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedTokens: 0 },
             };
           }
-          // 归并轻量修补调用：修复终稿缺口
+          // Lightweight merge repair call: fix gaps in the final deliverable
           repairedMergedFile = true;
           writeFileSync(join(dir, 'out/final.html'), '<!DOCTYPE html><html><body>repaired</body></html>', 'utf8');
           return {
             report: {
               status: 'done',
-              summary: '归并缺口已修补',
+              summary: 'Merge gaps repaired',
               checks: [{ id: 'M8', criterion: 'ok', result: 'pass', evidence: 'fixed' }],
               artifacts: [{ path: 'out/final.html', bytes: 48, sha256: null }],
               commands: [],
@@ -696,9 +696,9 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
           }
           mergeJudgeCalls += 1;
           if (mergeJudgeCalls === 1) {
-            return { passed: false, gaps: ['需要补齐语义一致性说明'], reason: '首次评审发现归并缺口' };
+            return { passed: false, gaps: ['Need to add a semantic consistency explanation'], reason: 'First review found merge gaps' };
           }
-          return { passed: true, gaps: [], reason: '复审通过' };
+          return { passed: true, gaps: [], reason: 'Passed re-review' };
         },
       },
       merge: (mergeNode) => {
@@ -708,7 +708,7 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
           ok: true,
           report: {
             status: 'done',
-            summary: '初版归并完成',
+            summary: 'Initial merge complete',
             checks: [],
             artifacts: [{ path: mergeNode.deliverable, bytes: 46, sha256: null }],
             commands: [],
@@ -717,8 +717,8 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
             options: [],
           },
           coverage: [
-            { acceptanceId: 'R1', text: '章节一', coveredBy: ['L1.1'], ok: true },
-            { acceptanceId: 'R2', text: '章节二', coveredBy: ['L1.2'], ok: true },
+            { acceptanceId: 'R1', text: 'Chapter 1', coveredBy: ['L1.1'], ok: true },
+            { acceptanceId: 'R2', text: 'Chapter 2', coveredBy: ['L1.2'], ok: true },
           ],
           conflicts: [],
           gaps: [],
@@ -728,9 +728,9 @@ test('EVI 创新 7：归并节点首次独立评审未通过时，自动触发 1
       capacity: 2,
     });
 
-    assert.equal(repairedMergedFile, true, '首次独立评审失败后必须自动拉起归并修补');
-    assert.equal(mergeJudgeCalls, 2, '归并节点修补后必须再复审 1 次');
-    assert.equal(summary.state, 'done', '复审通过后归并包与整份计划必须成功达到 done');
+    assert.equal(repairedMergedFile, true, 'After the first independent review fails, a merge repair must be started automatically');
+    assert.equal(mergeJudgeCalls, 2, 'After the merge node is repaired, it must be re-reviewed 1 more time');
+    assert.equal(summary.state, 'done', 'After passing re-review, the merge package and the whole plan must both reach done');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

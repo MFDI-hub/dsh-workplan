@@ -1,9 +1,9 @@
-// 11.2.0 配置层：默认采用「智能自适应均衡模式」+「429 拥堵退避降速」。
+// 11.2.0 config layer: defaults to "smart adaptive balanced mode" + "429 congestion backoff and slowdown".
 //
-// 规则：
-//   - 所有非法输入均收敛回安全默认值；
-//   - 默认预算按真实子会话四口袋账本匹配（60 万总池，3 万预留）；
-//   - 限流退避（rateLimitRetries / rateLimitBaseWaitMs）与原地热返修（maxInlineRepairs）独立配置。
+// Rules:
+//   - every invalid input falls back to a safe default;
+//   - the default budget matches the real child-session four-pocket ledger (600k total pool, 30k reserved);
+//   - rate-limit backoff (rateLimitRetries / rateLimitBaseWaitMs) and inline hot repair (maxInlineRepairs) are configured independently.
 
 import type { Plan10 } from './types.js';
 import { DEFAULT_BUDGET, boolOf, numOf, oneOf, textOf } from './types.js';

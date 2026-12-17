@@ -1,35 +1,35 @@
-// 11.1 测试用宿主替身：只实现插件真正调用的那几个接口。
+// 11.1 test host double: implements only the few interfaces the plugin actually calls.
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** 造一个合法的新版规划 JSON；默认 1 个包 + 0 条车道 */
+/** Build a valid new-format plan JSON; defaults to 1 package + 0 lanes */
 export function planPayload(overrides = {}) {
-  const requirements = overrides.requirements ?? [{ id: 'R1', text: '最终报告存在' }]
+  const requirements = overrides.requirements ?? [{ id: 'R1', text: 'Final report exists' }]
   const packages = overrides.packages ?? [
     {
-      title: '写报告',
-      goal: '写一份报告',
+      title: 'Write report',
+      goal: 'Write a report',
       deliverable: 'out/final.md',
       readOnly: false,
       taskKind: 'doc',
       workload: 'medium',
       difficulty: 3,
       effort: 'high',
-      effortWhy: '需要综合',
+      effortWhy: 'Requires synthesis',
       covers: requirements.map((item) => item.id),
       mergeCovers: [],
       inputs: [],
       acceptance: [
-        { text: '报告存在且非空', check: { kind: 'file', path: 'out/final.md', minBytes: 10 } },
+        { text: 'Report exists and is non-empty', check: { kind: 'file', path: 'out/final.md', minBytes: 10 } },
       ],
       quality: [],
-      steps: ['写报告'],
+      steps: ['Write report'],
       dependsOn: [],
       lanes: [],
     },
   ]
   return JSON.stringify({
-    intent: '完成用户任务',
+    intent: 'Complete the user task',
     requirements,
     assumptions: [],
     questions: [],
@@ -39,31 +39,31 @@ export function planPayload(overrides = {}) {
 }
 
 function nonceOf(brief) {
-  return /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /【暗号】([A-F0-9]+)/.exec(brief)?.[1] ?? ''
+  return /"nonce":"([A-F0-9]+)"/.exec(brief)?.[1] ?? /\[Nonce\] ?([A-F0-9]+)/.exec(brief)?.[1] ?? ''
 }
 
 function deliverableOf(brief) {
-  return /【主产物】\n([^\n]+)/.exec(brief)?.[1]?.trim() ?? ''
+  return /\[Primary Artifact\]\n([^\n]+)/.exec(brief)?.[1]?.trim() ?? ''
 }
 
-/** 按任务书写出真实产物，并交回真实字节数：模拟一个诚实、能干的子代理 */
+/** Writes real artifacts from the brief and returns their real byte counts: simulates an honest, capable subagent */
 function runMockChild(cwd, brief) {
   const nonce = nonceOf(brief)
   const deliverable = deliverableOf(brief)
   let bytes = null
-  if (deliverable && !deliverable.includes('会话内')) {
+  if (deliverable && !deliverable.includes('in-session')) {
     const path = join(cwd, deliverable)
     mkdirSync(dirname(path), { recursive: true })
     const body = deliverable.endsWith('.json')
-      ? JSON.stringify({ ok: true, city: '北京 上海', note: 'mock' })
-      : `# ${deliverable}\n北京 上海 的内容，长度足够通过非空验收。\n`
+      ? JSON.stringify({ ok: true, city: 'Beijing Shanghai', note: 'mock' })
+      : `# ${deliverable}\nContent for Beijing and Shanghai, long enough to pass the non-empty acceptance check.\n`
     writeFileSync(path, body)
     bytes = statSync(path).size
   }
   const checks = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].map((id) => ({
     id,
     result: 'pass',
-    evidence: 'mock 证据',
+    evidence: 'mock evidence',
   }))
   return {
     output: [
@@ -71,7 +71,7 @@ function runMockChild(cwd, brief) {
         type: 'text',
         text: JSON.stringify({
           status: 'done',
-          summary: 'mock 完成',
+          summary: 'mock complete',
           checks,
           artifacts: deliverable && bytes !== null ? [{ path: deliverable, bytes, sha256: null }] : [],
           commands: [],
@@ -98,20 +98,20 @@ export function fakeCtx(cwd, options = {}) {
       const prompt = request.messages?.[0]?.content?.[0]?.text ?? ''
       prompts.push(prompt)
       let text = '{}'
-      if (prompt.includes('任务规划器')) text = options.planJson ?? planPayload()
-      else if (prompt.includes('任务理解与需求澄清专家')) {
+      if (prompt.includes('Task Planner')) text = options.planJson ?? planPayload()
+      else if (prompt.includes('Task Understanding and Requirements Clarification Expert')) {
         text =
           options.understandJson ??
           JSON.stringify({
-            intent: '完成任务',
-            understanding: '已完成深度理解，需求清晰无分歧。',
+            intent: 'Complete the task',
+            understanding: 'Deep understanding complete; requirements are clear with no disagreements.',
             assumptions: [],
             questions: [],
           })
-      } else if (prompt.includes('是否引入了')) {
+      } else if (prompt.includes('brand-new major fork')) {
         text = options.followupJson ?? '{"questions":[]}'
-      } else if (prompt.includes('独立评审')) text = '{"passed":true,"gaps":[],"reason":"ok"}'
-      else if (prompt.includes('会诊器')) text = '{"complex":true,"reason":"mock"}'
+      } else if (prompt.includes('independent reviewer')) text = '{"passed":true,"gaps":[],"reason":"ok"}'
+      else if (prompt.includes('triage consultant')) text = '{"complex":true,"reason":"mock"}'
       yield { type: 'text-delta', index: 0, text }
       yield { type: 'usage', usage: { inputTokens: 20, outputTokens: 10 } }
       yield { type: 'finish', reason: { kind: 'stop' } }

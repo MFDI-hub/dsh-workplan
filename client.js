@@ -1,192 +1,193 @@
+(function () {
 "use strict";
-/* dsh-workplan 11.3.0 · 浏览器看板（暖色可爱风 + 在线/离线感知 + 统一进度 + 一键清理）
+/* dsh-workplan 11.3.0 · browser dashboard (warm cute style + online/offline awareness + unified progress + one-click cleanup)
  *
- * 这次重写只做一件事：把「正在跑的工作计划」翻译成一张**谁都能看懂**的进度页。
+ * This rewrite does one thing only: turn `a workplan that is running` into a progress page **anyone can understand**.
  *
- * 四条设计底线：
- *   1) 首屏只回答四句话：这是什么活、现在到哪了、现在在做什么、你只需要做什么；
- *   2) 页面上永远只有一个「最大的按钮」，它随状态自动变成：开始 / 暂停 / 继续 / 重试 / 复制问题 / 看结果；
- *   3) 改额度、重新拆解、看技术细节这类不常用的操作，全部收进「更多」里，不吓到新手；
- *   4) 默认就是暖色可爱风；喜欢干净的用户仍可一键切回「素雅」。
+ * Four design baselines:
+ *   1) The first screen answers only four questions: what is this job, where are we now, what is happening now, and what do you need to do;
+ *   2) The page always has exactly one `biggest button`, which changes with state to: Start / Pause / Resume / Retry / Copy question / View results;
+ *   3) Less common actions such as changing the budget, replanning, and viewing technical details are all tucked into `More` so beginners are not overwhelmed;
+ *   4) The default is the warm cute style; users who prefer a clean look can still switch back to `Plain` with one click.
  *
- * 对外契约（宿主与单测都依赖，不得删改）：
+ * Public contract (relied on by the host and unit tests; do not remove or change):
  *   module.id = 'dsh-workplan'
  *   inject    = ['slots', 'locale', 'layout']
  *   components: Dashboard / HeroCard / PlanListItem / PlanList / PackageCard / NodeCard /
  *               ResultsSection / StatePill / StateBadge / EmptyState / LoadingSkeleton /
  *               ErrorState / ConfirmDialog / BudgetDialog / HelpDialog / ArtifactDialog
  *   locales.zh / locales.en
- *   internals 见文件末尾导出表
- *   apply(ctx) 注册 main 与 sidebar.panellist 两个槽位
+ *   see the export table at the end of the file for internals
+ *   apply(ctx) registers the two slots main and sidebar.panellist
  *
- * 宿主数据接口：
- *   GET  /dsh-workplan/v11/plans                      列表
- *   GET  /dsh-workplan/v11/plans?planId=…             详情
- *   GET  /dsh-workplan/v11/artifact?planId=…&path=…   产出文件正文
+ * Host data endpoints:
+ *   GET  /dsh-workplan/v11/plans                      list
+ *   GET  /dsh-workplan/v11/plans?planId=…             details
+ *   GET  /dsh-workplan/v11/artifact?planId=…&path=…   artifact file contents
  *   POST /dsh-workplan/v11/control?planId=…&action=run|hold|resume|cancel|budget|replan&value=…
  *
- * 约束：
- *   - 不引入任何第三方依赖；React 由宿主 require('react') 提供；
- *   - 只占 main / sidebar.panellist 两个槽位，不替换 DSH 根页面；
- *   - 颜色优先用宿主 --dsw-alias-* 主题变量，回退值自带暖色浅色/深色；
- *   - 不读别的插件 DOM，不写全局 :root，所有资源在 apply 里清理。
+ * Constraints:
+ *   - No third-party dependencies; React is provided by the host via require('react');
+ *   - Uses only the two slots main / sidebar.panellist and does not replace the DSH root page;
+ *   - Colors prefer the host's --dsw-alias-* theme variables, with built-in warm light/dark fallbacks;
+ *   - Does not read other plugins' DOM or write global :root; all resources are cleaned up in apply.
  */
 let ReactImpl = null;
-/** 统一的建元素入口：所有组件都走它，保证 React 注入前不会误用。 */
+/** Unified element-creation entry: every component goes through it, so nothing misuses React before injection. */
 const h = (type, props, ...children) => {
     if (!ReactImpl)
-        throw new Error('React 尚未注入');
+        throw new Error('React has not been injected yet');
     return ReactImpl.createElement(type, props ?? undefined, ...children);
 };
-/* ═══════════════════════ 二、常量 ═══════════════════════ */
+/* ═══════════════════════ 2. Constants ═══════════════════════ */
 const MODULE_ID = 'dsh-workplan';
 const NAMESPACE = 'dsh-workplan';
 const STYLE_ID = 'dsh-workplan-v11-styles';
 const PLANS_ENDPOINT = '/dsh-workplan/v11/plans';
 const CONTROL_ENDPOINT = '/dsh-workplan/v11/control';
 const ARTIFACT_ENDPOINT = '/dsh-workplan/v11/artifact';
-/** 列表与详情共用同一个轮询节拍：5 秒一次（用户确认保持 5 秒）。 */
+/** The list and details share one polling cadence: once every 5 seconds (the user confirmed keeping 5 seconds). */
 const POLL_MS = 5000;
-/** 骨架屏那句提示语；单测与宿主都按这个文案验收。 */
-const LOADING_LABEL = '正在读取计划…';
-/** 相对时间（“刚刚”“几分钟前”）每 30 秒刷新一次。 */
+/** The skeleton-screen message; unit tests and the host both check this exact copy. */
+const LOADING_LABEL = 'Loading plan…';
+/** Relative times ("just now", "a few minutes ago") refresh every 30 seconds. */
 const CLOCK_MS = 30000;
-/** Toast 停留时长。 */
+/** Toast duration. */
 const TOAST_MS = 4200;
 const MIN_BUDGET_TOKENS = 2000;
 const BUDGET_PRESETS = [50000, 120000, 300000];
-/** 用户回答在旧宿主里只会写进备注，格式固定：`用户回答：问题 → 回答`。 */
-const ANSWER_NOTE_PATTERN = /^用户回答：(.+?)\s*→\s*(.+)$/;
+/** In the old host, user answers are only written into notes in a fixed format: `User answer: question → answer`. */
+const ANSWER_NOTE_PATTERN = /^User answer:\s*(.+?)\s*→\s*(.+)$/;
 const LOCALE = {
     zh: {
-        panel: '任务进度',
-        title: '工作计划',
-        subtitle: '复杂任务会自动拆成几步，这里看进度',
-        listTitle: '计划',
-        refresh: '刷新',
-        auto: '自动刷新中',
-        help: '怎么读',
-        helpTitle: '这个页面怎么读',
-        helpClose: '知道啦',
-        loading: '正在读取计划…',
-        emptyTitle: '还没有工作计划',
-        emptyBody: '当你在对话里发起一个比较复杂的任务，这里会自动出现阶段、进度和结果。',
-        emptyExample: '例如：调研三个来源，整理成一份报告',
-        retry: '重试',
-        failed: '暂时读不到计划',
-        failedBody: '可能是网络波动或插件正在重启；下面是上次读到的内容，可能已经过期。',
-        currentPlan: '当前计划',
-        noDetail: '在左边选一个计划，就能看到详情',
-        back: '返回',
-        progress: '进度',
-        doneLabel: '已完成',
-        doingLabel: '正在进行',
-        waitingLabel: '在等前面',
-        blockedLabel: '卡住了',
-        skippedLabel: '已跳过',
-        totalSteps: '个环节',
-        steps: '环节',
-        needYou: '你只需要做',
-        nowDoing: '现在在做什么',
-        nextUp: '接下来',
-        evidence: '检查结果',
-        tech: '技术细节（排查问题用）',
-        usage: '用量与额度',
-        decisions: '操作记录',
-        notes: '过程记录',
-        pause: '暂停',
-        resume: '继续执行',
-        run: '开始执行',
-        approve: '批准执行',
-        reject: '拒绝',
-        stepMode: '单步执行',
-        newPlan: '新建计划',
-        editPlan: '编辑计划',
-        templatesTab: '模板',
-        changesTab: '变更记录',
-        feedbackTab: '迭代反馈',
-        planName: '计划名称',
-        budgetLimit: '预算上限',
-        requirementsLabel: '需求',
-        addRequirement: '添加需求',
-        phasesLabel: '阶段与门控',
-        exitGateLabel: '阶段门策略',
-        risksLabel: '风险',
-        addRisk: '添加风险',
-        advancedLabel: '高级编辑（JSON 操作数组，用于任务/验收/阶段等）',
-        iterate: '迭代',
-        saveAsTemplate: '保存为模板',
-        createFromTemplate: '用此模板新建',
-        editableLocked: '当前状态不可直接编辑，保存会被拒绝',
-        stageChecklist: '阶段门清单',
-        requiredMark: '必选',
-        checklistHint: '必选清单全部勾选后才能批准该阶段。',
-        close: '关闭',
-        suggestionTitle: '看起来是多步骤任务',
-        suggestionCreate: '创建工作计划',
-        suggestionDismiss: '忽略',
-        retryStep: '重试没通过的环节',
-        cancel: '取消计划',
-        confirmCancel: '确认取消',
-        keep: '先不取消',
-        copyQuestion: '复制问题',
-        copied: '问题已复制，请切回对话窗口粘贴',
-        cancelTitle: '确定要取消这个计划吗？',
-        cancelBody: '取消后会马上停止，已经做好的部分会保留。之后可以在「已结束」里找到它。',
-        actionOk: '操作完成',
-        actionFail: '这次没有成功，请再试一次',
-        loadFailed: '这个计划暂时打不开',
-        budgetTitle: '调整额度',
-        budgetBody: '额度越大，能做的越多，花的时间也越长。',
-        save: '保存',
-        more: '更多',
-        moreHint: '不常用的操作都在这里',
-        viewResults: '查看结果',
-        cancelled: '已取消',
-        cancelledBody: '没做完的部分不会再执行，已经做完的环节保留着。',
-        waiting: '等待中',
-        prepared: '已准备好',
-        preparing: '正在准备',
-        unknown: '状态未知',
-        appearanceLabel: '界面外观',
-        appearancePlain: '素雅',
-        appearanceCute: '暖可爱',
-        appearanceToCute: '一键切换到暖色可爱风',
-        appearanceToPlain: '一键切换到素雅风',
-        appearanceHint: '一键切换界面外观；两种外观都会自动适配深色/浅色模式',
-        appearanceHelp: '点右上角的小开关，可以在「素雅」和「暖可爱」之间一键切换。',
-        step: '第 {n} 阶段',
-        lanesCount: '{n} 个可以同时做的小任务',
-        mergeTitle: '汇总结果',
-        checksAllPass: '检查全部通过',
-        checksSummary: '{pass} 项通过，{fail} 项未通过',
-        noChecks: '还没有检查结果',
-        artifacts: '产出文件',
-        showDetails: '展开查看',
-        hideDetails: '收起',
-        planId: '计划编号',
-        updatedAt: '最后更新',
-        finishedAt: '完成时间',
-        createdAt: '创建时间',
-        budgetPresetLow: '少一点（5 万）',
-        budgetPresetDefault: '默认（12 万）',
-        budgetPresetHigh: '多一点（30 万）',
-        budgetMin: '最少 2000 tokens',
-        budgetSaved: '额度已保存，下次刷新生效',
+        panel: 'Task progress',
+        title: 'Workplan',
+        subtitle: 'Complex tasks are broken into steps automatically; track progress here',
+        listTitle: 'Plans',
+        refresh: 'Refresh',
+        auto: 'Auto-refreshing',
+        help: 'How to read',
+        helpTitle: 'How to read this page',
+        helpClose: 'Got it',
+        loading: 'Loading plan…',
+        emptyTitle: 'No workplans yet',
+        emptyBody: 'When you start a fairly complex task in the conversation, its phases, progress, and results will appear here automatically.',
+        emptyExample: 'Example: research three sources and write them up as a report',
+        retry: 'Retry',
+        failed: 'Cannot load the plan right now',
+        failedBody: 'The network may be flaky or the plugin may be restarting; below is the last content read, which may be out of date.',
+        currentPlan: 'Current plan',
+        noDetail: 'Select a plan on the left to see its details',
+        back: 'Back',
+        progress: 'Progress',
+        doneLabel: 'Done',
+        doingLabel: 'In progress',
+        waitingLabel: 'Waiting on previous',
+        blockedLabel: 'Blocked',
+        skippedLabel: 'Skipped',
+        totalSteps: 'steps',
+        steps: 'Steps',
+        needYou: 'You only need to',
+        nowDoing: 'What is happening now',
+        nextUp: 'Next up',
+        evidence: 'Check results',
+        tech: 'Technical details (for troubleshooting)',
+        usage: 'Usage & budget',
+        decisions: 'Action log',
+        notes: 'Process notes',
+        pause: 'Pause',
+        resume: 'Resume',
+        run: 'Start',
+        approve: 'Approve',
+        reject: 'Reject',
+        stepMode: 'Single step',
+        newPlan: 'New plan',
+        editPlan: 'Edit plan',
+        templatesTab: 'Templates',
+        changesTab: 'Change log',
+        feedbackTab: 'Iteration feedback',
+        planName: 'Plan name',
+        budgetLimit: 'Budget limit',
+        requirementsLabel: 'Requirements',
+        addRequirement: 'Add requirement',
+        phasesLabel: 'Phases & gates',
+        exitGateLabel: 'Phase gate policy',
+        risksLabel: 'Risks',
+        addRisk: 'Add risk',
+        advancedLabel: 'Advanced editing (JSON ops array, for tasks/acceptance/phases, etc.)',
+        iterate: 'Iterate',
+        saveAsTemplate: 'Save as template',
+        createFromTemplate: 'Create from this template',
+        editableLocked: 'The current state cannot be edited directly; saving will be rejected',
+        stageChecklist: 'Phase gate checklist',
+        requiredMark: 'Required',
+        checklistHint: 'The phase can be approved only after every required checklist item is checked.',
+        close: 'Close',
+        suggestionTitle: 'This looks like a multi-step task',
+        suggestionCreate: 'Create workplan',
+        suggestionDismiss: 'Dismiss',
+        retryStep: 'Retry failed steps',
+        cancel: 'Cancel plan',
+        confirmCancel: 'Confirm cancel',
+        keep: 'Keep it',
+        copyQuestion: 'Copy question',
+        copied: 'Question copied; switch back to the conversation and paste it',
+        cancelTitle: 'Cancel this plan?',
+        cancelBody: 'Cancelling stops it immediately and keeps what has already been done. You can find it later under "Ended".',
+        actionOk: 'Action complete',
+        actionFail: 'That did not work; please try again',
+        loadFailed: 'This plan cannot be opened right now',
+        budgetTitle: 'Adjust budget',
+        budgetBody: 'A larger budget lets the plan do more and takes more time.',
+        save: 'Save',
+        more: 'More',
+        moreHint: 'Less common actions live here',
+        viewResults: 'View results',
+        cancelled: 'Cancelled',
+        cancelledBody: 'Unfinished parts will not run again; completed steps are kept.',
+        waiting: 'Waiting',
+        prepared: 'Ready',
+        preparing: 'Preparing',
+        unknown: 'Unknown state',
+        appearanceLabel: 'Appearance',
+        appearancePlain: 'Plain',
+        appearanceCute: 'Warm & cute',
+        appearanceToCute: 'Switch to the warm cute style in one click',
+        appearanceToPlain: 'Switch to the plain style in one click',
+        appearanceHint: 'Switch the appearance in one click; both styles adapt to dark/light mode automatically',
+        appearanceHelp: 'Use the small switch in the top-right corner to toggle between "Plain" and "Warm & cute" in one click.',
+        step: 'Phase {n}',
+        lanesCount: '{n} small tasks that can run in parallel',
+        mergeTitle: 'Merge results',
+        checksAllPass: 'All checks passed',
+        checksSummary: '{pass} passed, {fail} failed',
+        noChecks: 'No check results yet',
+        artifacts: 'Artifacts',
+        showDetails: 'Show details',
+        hideDetails: 'Collapse',
+        planId: 'Plan ID',
+        updatedAt: 'Last updated',
+        finishedAt: 'Finished at',
+        createdAt: 'Created at',
+        budgetPresetLow: 'Smaller (50k)',
+        budgetPresetDefault: 'Default (120k)',
+        budgetPresetHigh: 'Larger (300k)',
+        budgetMin: 'At least 2000 tokens',
+        budgetSaved: 'Budget saved; takes effect on the next refresh',
         tokens: 'tokens',
-        refreshHint: '每 5 秒自动刷新',
-        noQuestions: '没有需要你回答的问题',
-        failureReason: '为什么没做成',
-        fallbackTask: '未命名计划',
-        unnamed: '（未命名）',
-        replan: '重新拆解',
-        replanHint: '结构不合适时才会用到；已完成的部分不会重跑',
-        confirmReplan: '确认重新拆解',
-        confirmReplanBody: '会按原任务重新拆分计划，已经完成的环节会尽量保留，不会白跑。',
-        archive: '归档收走',
-        cleanupStale: '一键清理',
-        staleGroup: '已停滞 / 历史未完成',
-        saveAndResume: '调高额度并继续',
+        refreshHint: 'Auto-refreshes every 5 seconds',
+        noQuestions: 'No questions need your answer',
+        failureReason: 'Why it did not succeed',
+        fallbackTask: 'Untitled plan',
+        unnamed: '(Untitled)',
+        replan: 'Replan',
+        replanHint: 'Only needed when the structure is unsuitable; completed work is not rerun',
+        confirmReplan: 'Confirm replan',
+        confirmReplanBody: 'The plan will be broken down again from the original task; completed steps are kept where possible and no work is wasted.',
+        archive: 'Archive',
+        cleanupStale: 'Clean up',
+        staleGroup: 'Stalled / unfinished history',
+        saveAndResume: 'Raise budget & resume',
     },
     en: {
         panel: 'Task progress',
@@ -320,41 +321,41 @@ const LOCALE = {
     },
 };
 const PLAN_STATES = {
-    'awaiting-confirm': { label: '需要你确认', hint: '有一个关键问题需要你先回答，计划才能继续。', tone: 'warn', icon: 'alert' },
-    'awaiting-approval': { label: '等待你批准', hint: '计划已生成，批准后才会开始派活；也可以单步执行或拒绝。', tone: 'warn', icon: 'alert' },
-    'gate-pending': { label: '等待批准阶段', hint: '一个阶段已完成，确认后才能进入下一阶段。', tone: 'warn', icon: 'alert' },
-    ready: { label: '已准备好', hint: '计划已经生成，点一下「开始执行」就开工。', tone: 'accent', icon: 'play' },
-    running: { label: '正在执行', hint: '正在按计划做事；不用一直盯着，有问题会提示你。', tone: 'busy', icon: 'clock' },
-    paused: { label: '已暂停', hint: '计划停在当前进度；点「继续执行」会从断点接着做。', tone: 'idle', icon: 'pause' },
-    blocked: { label: '卡住了', hint: '有环节没有通过；重试只会补没通过的，不会重跑已完成的。', tone: 'bad', icon: 'alert' },
-    done: { label: '已完成', hint: '全部环节都通过检查，结果可以看了。', tone: 'ok', icon: 'check' },
-    cancelled: { label: '已取消', hint: '没做完的部分不会再执行。', tone: 'skip', icon: 'cancel' },
-    draft: { label: '正在准备', hint: '正在拆解计划，请稍等。', tone: 'busy', icon: 'clock' },
+    'awaiting-confirm': { label: 'Needs your confirmation', hint: 'There is a key question you need to answer first before the plan can continue.', tone: 'warn', icon: 'alert' },
+    'awaiting-approval': { label: 'Awaiting your approval', hint: 'The plan is ready; work starts only after you approve. You can also run a single step or reject it.', tone: 'warn', icon: 'alert' },
+    'gate-pending': { label: 'Waiting for phase approval', hint: 'A phase is complete; the next phase starts only after you confirm.', tone: 'warn', icon: 'alert' },
+    ready: { label: 'Ready', hint: 'The plan is ready; click "Start" to begin.', tone: 'accent', icon: 'play' },
+    running: { label: 'Running', hint: 'Working through the plan; no need to watch constantly, you will be prompted if there is a problem.', tone: 'busy', icon: 'clock' },
+    paused: { label: 'Paused', hint: 'The plan is paused at its current progress; click "Resume" to continue from where it stopped.', tone: 'idle', icon: 'pause' },
+    blocked: { label: 'Blocked', hint: 'Some steps did not pass; retrying only makes up the failed ones and does not rerun completed work.', tone: 'bad', icon: 'alert' },
+    done: { label: 'Done', hint: 'All steps passed their checks and the results are ready to view.', tone: 'ok', icon: 'check' },
+    cancelled: { label: 'Cancelled', hint: 'Unfinished parts will not run.', tone: 'skip', icon: 'cancel' },
+    draft: { label: 'Preparing', hint: 'Breaking down the plan; please wait.', tone: 'busy', icon: 'clock' },
 };
 const NODE_STATES = {
-    pending: { label: '还没开始', hint: '', tone: 'idle', icon: 'circle' },
-    ready: { label: '准备执行', hint: '', tone: 'accent', icon: 'play' },
-    waiting: { label: '在等前面', hint: '', tone: 'idle', icon: 'clock' },
-    expanding: { label: '正在拆细', hint: '', tone: 'busy', icon: 'clock' },
-    running: { label: '正在做', hint: '', tone: 'busy', icon: 'clock' },
-    judging: { label: '正在检查', hint: '', tone: 'busy', icon: 'clock' },
-    merging: { label: '正在汇总', hint: '', tone: 'busy', icon: 'clock' },
-    done: { label: '已完成', hint: '', tone: 'ok', icon: 'check' },
-    blocked: { label: '卡住了', hint: '', tone: 'bad', icon: 'alert' },
-    skipped: { label: '已跳过', hint: '', tone: 'skip', icon: 'cancel' },
+    pending: { label: 'Not started', hint: '', tone: 'idle', icon: 'circle' },
+    ready: { label: 'Ready to run', hint: '', tone: 'accent', icon: 'play' },
+    waiting: { label: 'Waiting on previous', hint: '', tone: 'idle', icon: 'clock' },
+    expanding: { label: 'Expanding', hint: '', tone: 'busy', icon: 'clock' },
+    running: { label: 'In progress', hint: '', tone: 'busy', icon: 'clock' },
+    judging: { label: 'Checking', hint: '', tone: 'busy', icon: 'clock' },
+    merging: { label: 'Merging', hint: '', tone: 'busy', icon: 'clock' },
+    done: { label: 'Done', hint: '', tone: 'ok', icon: 'check' },
+    blocked: { label: 'Blocked', hint: '', tone: 'bad', icon: 'alert' },
+    skipped: { label: 'Skipped', hint: '', tone: 'skip', icon: 'cancel' },
 };
-const UNKNOWN_META = { label: '状态未知', hint: '', tone: 'idle', icon: 'circle' };
+const UNKNOWN_META = { label: 'Unknown state', hint: '', tone: 'idle', icon: 'circle' };
 const ACTION_LABELS = {
-    expand: '把这个阶段拆成了几步',
-    'skip-expand': '这个阶段不需要再拆',
-    dispatch: '派出了任务',
-    verify: '检查这一步的结果',
-    repair: '带着问题重试这一步',
-    merge: '汇总并行结果',
-    stop: '这一步停了下来',
-    judge: '独立复核',
+    expand: 'Broke this phase into steps',
+    'skip-expand': 'This phase does not need further breakdown',
+    dispatch: 'Dispatched the task',
+    verify: 'Checked the result of this step',
+    repair: 'Retried this step with the issues',
+    merge: 'Merged parallel results',
+    stop: 'This step stopped',
+    judge: 'Independent review',
 };
-/* ═══════════════════════ 六、基础取值与数据收窄 ═══════════════════════ */
+/* ═══════════════════════ 6. Basic accessors and data narrowing ═══════════════════════ */
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -370,7 +371,7 @@ function boolOf(value) {
 function stringListOf(value) {
     return Array.isArray(value) ? value.map(textOf).filter(Boolean) : [];
 }
-/** 列表收窄：坏行直接丢掉，按更新时间倒序。 */
+/** List narrowing: drop bad rows and sort by update time descending. */
 function normalizeList(raw) {
     if (!isRecord(raw) || !Array.isArray(raw.plans))
         return [];
@@ -652,7 +653,7 @@ function normalizeDetail(raw) {
             : {}),
     };
 }
-/* ═══════════════════════ 七、派生计算 ═══════════════════════ */
+/* ═══════════════════════ 7. Derived calculations ═══════════════════════ */
 function stateMeta(state, kind = 'plan') {
     const table = kind === 'plan' ? PLAN_STATES : NODE_STATES;
     return table[state] ?? UNKNOWN_META;
@@ -680,7 +681,7 @@ function groupNodes(nodes) {
     }
     return groups;
 }
-/** 11.3.0 统一总进度：包含真正干活的小任务与最终汇总步骤（只排除已展开的容器父包）。 */
+/** 11.3.0 unified overall progress: includes actual work subtasks and the final merge step (only excludes expanded container parent packages). */
 function countsOf(nodes) {
     const expandedParentIds = new Set();
     for (const node of nodes) {
@@ -732,99 +733,99 @@ function blockedNodes(detail) {
 function failureText(node) {
     return node.failure?.publicMessage || node.failure?.message || node.verify?.gaps?.[0] || node.report?.summary || '';
 }
-/** 主按钮：一个状态只有一个，且一定和“现在最该做的事”一致。 */
+/** Primary button: exactly one per state, and always aligned with "what should be done right now". */
 function primaryActionOf(detail) {
     if (detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled') {
         return {
-            label: LOCALE.zh.archive ?? '归档收走',
+            label: LOCALE.zh.archive ?? 'Archive',
             action: 'archive',
             tone: 'neutral',
-            help: '这个计划所在的对话窗口已关闭，点一下直接归档收进历史记录。',
+            help: 'The conversation window for this plan is closed; click to archive it directly into history.',
         };
     }
     switch (detail.state) {
         case 'awaiting-approval':
-            return { label: LOCALE.zh.approve ?? '批准执行', action: 'approve', tone: 'primary', help: '点一下批准计划；批准后才会开始派活。' };
+            return { label: LOCALE.zh.approve ?? 'Approve', action: 'approve', tone: 'primary', help: 'Click to approve the plan; work starts only after approval.' };
         case 'gate-pending':
-            return { label: LOCALE.zh.approve ?? '批准执行', action: 'approve', tone: 'primary', help: '点一下批准这个阶段门；勾选必选清单后才能批准。' };
+            return { label: LOCALE.zh.approve ?? 'Approve', action: 'approve', tone: 'primary', help: 'Click to approve this phase gate; approve it after ticking every required checklist item.' };
         case 'ready':
-            return { label: LOCALE.zh.run ?? '开始执行', action: 'run', tone: 'primary', help: '点一下就开始执行。' };
+            return { label: LOCALE.zh.run ?? 'Start', action: 'run', tone: 'primary', help: 'Click to start running.' };
         case 'running':
-            return { label: LOCALE.zh.pause ?? '暂停', action: 'hold', tone: 'primary', help: '可以先去忙别的，不需要一直盯着。' };
+            return { label: LOCALE.zh.pause ?? 'Pause', action: 'hold', tone: 'primary', help: 'You can go do something else; no need to watch constantly.' };
         case 'paused':
-            return { label: LOCALE.zh.resume ?? '继续执行', action: 'resume', tone: 'primary', help: '从停下的地方接着做。' };
+            return { label: LOCALE.zh.resume ?? 'Resume', action: 'resume', tone: 'primary', help: 'Continue from where it stopped.' };
         case 'blocked':
-            return { label: LOCALE.zh.retryStep ?? '重试没通过的环节', action: 'resume', tone: 'primary', help: '只重试没通过的环节，已完成的不会重跑。' };
+            return { label: LOCALE.zh.retryStep ?? 'Retry failed steps', action: 'resume', tone: 'primary', help: 'Only retry failed steps; completed work is not rerun.' };
         case 'awaiting-confirm':
-            return { label: LOCALE.zh.copyQuestion ?? '复制问题', action: 'copy', tone: 'primary', help: '复制下面的问题，切回对话窗口回答。' };
+            return { label: LOCALE.zh.copyQuestion ?? 'Copy question', action: 'copy', tone: 'primary', help: 'Copy the question below, switch back to the conversation, and answer it.' };
         case 'done':
-            return { label: LOCALE.zh.viewResults ?? '查看结果', action: 'results', tone: 'neutral', help: '看看做出来的结果和检查凭据。' };
+            return { label: LOCALE.zh.viewResults ?? 'View results', action: 'results', tone: 'neutral', help: 'View the finished results and check evidence.' };
         default:
             return null;
     }
 }
 function humanAction(action) {
-    return ACTION_LABELS[action] ?? '做了一次操作';
+    return ACTION_LABELS[action] ?? 'Performed an action';
 }
 function shortTask(task) {
     const clean = String(task ?? '').replace(/\s+/g, ' ').trim();
-    return clean.length > 0 ? clean : '未命名计划';
+    return clean.length > 0 ? clean : 'Untitled plan';
 }
 function nodeDisplayTitle(node) {
-    return node.title || node.goal || node.deliverable || '未命名环节';
+    return node.title || node.goal || node.deliverable || 'Untitled step';
 }
 function nowDoingText(detail, running) {
     if (running.length > 0)
         return running.slice(0, 2).map(nodeDisplayTitle).join('、');
     switch (detail.state) {
         case 'gate-pending':
-            return '这个阶段已经完成，正在等待你批准阶段门。';
+            return 'This phase is complete and is waiting for you to approve the phase gate.';
         case 'awaiting-approval':
-            return '计划已经生成，正在等待你批准，还没有开始执行。';
+            return 'The plan is ready and waiting for your approval; it has not started running yet.';
         case 'done':
-            return '没有正在做的环节，全部完成了。';
+            return 'No steps are running; everything is done.';
         case 'blocked':
-            return '有环节卡住了，后面的环节在等它。';
+            return 'Some steps are blocked; later steps are waiting for them.';
         case 'paused':
-            return '计划停在原处，没有在做事。';
+            return 'The plan is paused in place and is not doing anything.';
         case 'running':
-            return detail.nodes.length > 0 ? '这一轮已经做完，正在安排下一步。' : '正在准备第一个环节。';
+            return detail.nodes.length > 0 ? 'This round is complete; lining up the next step.' : 'Preparing the first step.';
         case 'awaiting-confirm':
-            return '在等你的回答，回答完会自动继续。';
+            return 'Waiting for your answer; it will continue automatically once you answer.';
         case 'ready':
-            return '还没有开始，点「开始执行」就会开始。';
+            return 'Not started yet; click "Start" to begin.';
         case 'draft':
-            return '正在拆解计划，请稍等。';
+            return 'Breaking down the plan; please wait.';
         case 'cancelled':
-            return '计划已取消，不会再执行。';
+            return 'The plan is cancelled and will not run again.';
         default:
-            return '还没有开始。';
+            return 'Not started yet.';
     }
 }
 function needYouText(detail) {
     switch (detail.state) {
         case 'gate-pending':
-            return '请检查阶段门清单并批准，或拒绝并说明原因。';
+            return 'Please check the phase gate checklist and approve, or reject with a reason.';
         case 'awaiting-approval':
-            return '请先批准这个计划；也可以点「单步执行」只跑一个环节，或拒绝并说明原因。';
+            return 'Please approve this plan first; you can also click "Single step" to run just one step, or reject with a reason.';
         case 'awaiting-confirm': {
             const questions = detail.pendingQuestions ?? [];
             return questions.length > 0
-                ? `先回答：${questions[0]}；回答后计划会自动继续。`
-                : '先回答下面的问题；回答之后计划会自动继续。';
+                ? `Answer first: ${questions[0]}; the plan continues automatically after you answer.`
+                : 'Answer the questions below; the plan continues automatically after you answer.';
         }
         case 'blocked':
-            return '点「重试没通过的环节」再试一次；一直不行就取消，回对话里换方法。';
+            return 'Click "Retry failed steps" to try again; if it keeps failing, cancel and go back to the conversation to try another way.';
         case 'done':
-            return '不需要你做什么，结果已经可以看了。';
+            return 'Nothing needed from you; the results are ready to view.';
         case 'cancelled':
-            return '这个计划已经取消，不需要你做什么。';
+            return 'This plan is cancelled; nothing is needed from you.';
         case 'paused':
-            return '想继续就点「继续执行」；不想做了可以取消。';
+            return 'Click "Resume" to continue, or cancel if you no longer want it.';
         case 'ready':
-            return '点「开始执行」就可以。';
+            return 'Just click "Start".';
         default:
-            return '不需要你做什么，有问题我会在这里提示你。';
+            return 'Nothing needed from you; if there is a problem it will be shown here.';
     }
 }
 function shouldShowDetailSkeleton(loading, detail, error, rowCount) {
@@ -834,7 +835,7 @@ function shouldShowDetailSkeleton(loading, detail, error, rowCount) {
         return false;
     return loading || rowCount > 0;
 }
-/* ═══════════════════════ 八、格式化 ═══════════════════════ */
+/* ═══════════════════════ 8. Formatting ═══════════════════════ */
 function fmtTokens(value) {
     const n = Math.max(0, Math.floor(numOf(value)));
     if (n >= 1000000)
@@ -851,15 +852,15 @@ function fmtRelative(value, now = Date.now()) {
     const hour = 60 * minute;
     const day = 24 * hour;
     if (diff < minute)
-        return '刚刚';
+        return 'Just now';
     if (diff < hour)
-        return `${Math.floor(diff / minute)} 分钟前`;
+        return `${Math.floor(diff / minute)} min ago`;
     if (diff < day)
-        return `${Math.floor(diff / hour)} 小时前`;
+        return `${Math.floor(diff / hour)} hr ago`;
     if (diff < 7 * day)
-        return `${Math.floor(diff / day)} 天前`;
+        return `${Math.floor(diff / day)} days ago`;
     const date = new Date(value);
-    return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+    return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 function formatClock(value) {
     if (!value)
@@ -879,7 +880,7 @@ function factText(value) {
         return String(value);
     }
 }
-/* ═══════════════════════ 九、请求 ═══════════════════════ */
+/* ═══════════════════════ 9. Requests ═══════════════════════ */
 function controlUrl(planId, action, value, autoResume) {
     const base = planId
         ? `${CONTROL_ENDPOINT}?planId=${encodeURIComponent(planId)}&action=${encodeURIComponent(action)}`
@@ -902,20 +903,20 @@ async function requestJson(url, options) {
                 detail = body.note;
         }
         catch {
-            // 非 JSON 错误体，继续用状态码兜底
+            // Non-JSON error body; fall back to the status code
         }
         throw new Error(detail || `HTTP ${response.status}`);
     }
     return response.json();
 }
-/* ═══════════════════════ 十、外观状态机（默认可爱） ═══════════════════════ */
+/* ═══════════════════════ 10. Appearance state machine (cute by default) ═══════════════════════ */
 const APPEARANCE_KEY = 'dsh-workplan:appearance:v1';
 const APPEARANCE_PLAIN = 'plain';
 const APPEARANCE_CUTE = 'cute';
-/** 默认外观：暖色可爱（用户明确选择「保留切换、默认可爱」）。 */
+/** Default appearance: warm and cute (the user explicitly chose "keep the toggle, cute by default"). */
 const APPEARANCE_DEFAULT = APPEARANCE_CUTE;
 const appearanceListeners = new Set();
-/** 读取上次选的外观；隐私模式/禁用存储时安静地回到默认「暖可爱」。 */
+/** Read the last selected appearance; in private mode or with storage disabled, quietly fall back to the default "warm & cute". */
 function readAppearance() {
     try {
         if (typeof window === 'undefined')
@@ -938,7 +939,7 @@ function notifyAppearance(value) {
             listener(value);
         }
         catch {
-            // 单个订阅者出错不能拖垮整个面板
+            // A failing subscriber must not take down the whole panel
         }
     }
 }
@@ -949,7 +950,7 @@ function persistAppearance(value) {
         window.localStorage?.setItem(APPEARANCE_KEY, value);
     }
     catch {
-        // 存储不可用时只在本次会话内生效，不打断用户
+        // When storage is unavailable, apply only for this session without interrupting the user
     }
 }
 function applyAppearance(value, persist = true) {
@@ -1047,7 +1048,7 @@ function Icon(props) {
         'aria-hidden': 'true',
     }, shape.map(([tag, attrs], index) => h(tag, { key: index, ...attrs })));
 }
-/* ═══════════════════════ 十二、基础控件 ═══════════════════════ */
+/* ═══════════════════════ 12. Basic controls ═══════════════════════ */
 function Button(props) {
     const variant = typeof props.variant === 'string' ? props.variant : 'ghost';
     const disabled = props.disabled === true;
@@ -1070,7 +1071,7 @@ function StatePill(props) {
     const meta = stateMeta(props.state, props.kind ?? 'plan');
     return h('span', { className: `wp-pill tone-${meta.tone}` }, h('span', { className: 'wp-pill-dot', 'aria-hidden': 'true' }), meta.label);
 }
-/** 一键切换界面外观：暖可爱 ⇄ 素雅。视觉是开关，行为是切换，状态对读屏也可见。 */
+/** Toggle the appearance in one click: Warm & cute ⇄ Plain. It looks like a switch, behaves like a toggle, and its state is visible to screen readers. */
 function AppearanceToggle(props) {
     const cute = props.appearance === APPEARANCE_CUTE;
     const nextAction = cute ? props.t('appearanceToPlain') : props.t('appearanceToCute');
@@ -1085,17 +1086,17 @@ function AppearanceToggle(props) {
         'data-wp-appearance-toggle': props.appearance,
     }, h('span', { className: 'wp-appearance-track', 'aria-hidden': 'true' }, h('span', { className: 'wp-appearance-label is-plain' }, h(Icon, { name: 'sparkle', size: 13 }), h('span', { className: 'wp-appearance-text' }, props.t('appearancePlain'))), h('span', { className: 'wp-appearance-label is-cute' }, h(Icon, { name: 'heart', size: 13 }), h('span', { className: 'wp-appearance-text' }, props.t('appearanceCute'))), h('span', { className: 'wp-appearance-thumb', 'aria-hidden': 'true' })));
 }
-/* ═══════════════════════ 十三、通用状态块 ═══════════════════════ */
+/* ═══════════════════════ 13. Shared status blocks ═══════════════════════ */
 function EmptyState(props) {
-    return h('div', { className: 'wp-empty' }, h('div', { className: 'wp-empty-icon' }, h(Icon, { name: 'list', size: 30 })), h('h2', { className: 'wp-empty-title' }, props.t('emptyTitle')), h('p', { className: 'wp-empty-body' }, props.t('emptyBody')), h('div', { className: 'wp-empty-hint' }, h(Icon, { name: 'spark', size: 16 }), h('span', null, props.t('emptyExample'))), h('ul', { className: 'wp-empty-steps' }, h('li', null, '发一个复杂的任务'), h('li', null, '这里会自动出现阶段和环节'), h('li', null, '你只需要在需要时回答一个问题')));
+    return h('div', { className: 'wp-empty' }, h('div', { className: 'wp-empty-icon' }, h(Icon, { name: 'list', size: 30 })), h('h2', { className: 'wp-empty-title' }, props.t('emptyTitle')), h('p', { className: 'wp-empty-body' }, props.t('emptyBody')), h('div', { className: 'wp-empty-hint' }, h(Icon, { name: 'spark', size: 16 }), h('span', null, props.t('emptyExample'))), h('ul', { className: 'wp-empty-steps' }, h('li', null, 'Send a complex task'), h('li', null, 'Phases and steps will appear here automatically'), h('li', null, 'You only need to answer a question when asked')));
 }
 function LoadingSkeleton() {
     return h('div', { className: 'wp-skeleton-wrap', 'aria-busy': 'true', 'aria-label': LOADING_LABEL }, h('div', { className: 'wp-skeleton-label' }, LOADING_LABEL), h('div', { className: 'wp-skeleton wp-skeleton-hero' }), h('div', { className: 'wp-skeleton wp-skeleton-line' }), h('div', { className: 'wp-skeleton wp-skeleton-line short' }), h('div', { className: 'wp-skeleton wp-skeleton-card' }), h('div', { className: 'wp-skeleton wp-skeleton-card' }));
 }
 function ErrorState(props) {
-    return h('div', { className: 'wp-error', role: 'alert' }, h('div', { className: 'wp-error-icon' }, h(Icon, { name: 'alert', size: 22 })), h('div', { className: 'wp-error-body' }, h('div', { className: 'wp-error-title' }, props.t('failed')), h('div', { className: 'wp-error-text' }, props.t('failedBody')), props.staleAt ? h('div', { className: 'wp-error-meta' }, `上次读到：${formatClock(props.staleAt)}`) : null, h('details', { className: 'wp-tech' }, h('summary', null, '看技术原因'), h('div', { className: 'wp-tech-body' }, props.message))), h(Button, { onClick: props.onRetry, icon: 'refresh', variant: 'outline' }, props.t('retry')));
+    return h('div', { className: 'wp-error', role: 'alert' }, h('div', { className: 'wp-error-icon' }, h(Icon, { name: 'alert', size: 22 })), h('div', { className: 'wp-error-body' }, h('div', { className: 'wp-error-title' }, props.t('failed')), h('div', { className: 'wp-error-text' }, props.t('failedBody')), props.staleAt ? h('div', { className: 'wp-error-meta' }, `Last read: ${formatClock(props.staleAt)}`) : null, h('details', { className: 'wp-tech' }, h('summary', null, 'View technical reason'), h('div', { className: 'wp-tech-body' }, props.message))), h(Button, { onClick: props.onRetry, icon: 'refresh', variant: 'outline' }, props.t('retry')));
 }
-/* ═══════════════════════ 十四、进度 ═══════════════════════ */
+/* ═══════════════════════ 14. Progress ═══════════════════════ */
 function StatChip(props) {
     return h('div', { className: `wp-stat tone-${props.tone}` }, h('span', { className: 'wp-stat-icon' }, h(Icon, { name: props.icon, size: 14 })), h('span', { className: 'wp-stat-value' }, String(props.value)), h('span', { className: 'wp-stat-label' }, props.label));
 }
@@ -1110,16 +1111,16 @@ function ProgressBlock(props) {
         ['skipped', counts.skipped],
         ['pending', Math.max(0, total - counts.done - counts.doing - counts.blocked - counts.skipped)],
     ];
-    return h('div', { className: 'wp-progress-block' }, h('div', { className: 'wp-progress-head' }, h('span', { className: 'wp-progress-label' }, '已完成'), h('strong', { className: 'wp-progress-value' }, `${counts.done} / 共 ${counts.total} 个环节`), h('span', { className: 'wp-progress-percent' }, `${percent}%`)), h('div', {
+    return h('div', { className: 'wp-progress-block' }, h('div', { className: 'wp-progress-head' }, h('span', { className: 'wp-progress-label' }, 'Done'), h('strong', { className: 'wp-progress-value' }, `${counts.done} / ${counts.total} steps`), h('span', { className: 'wp-progress-percent' }, `${percent}%`)), h('div', {
         className: 'wp-progress',
         role: 'progressbar',
         'aria-valuemin': 0,
         'aria-valuemax': 100,
         'aria-valuenow': percent,
-        'aria-label': `进度 ${percent}%`,
-    }, parts.map(([key, value]) => value > 0 ? h('span', { key, className: `wp-progress-part is-${key}`, style: { flexGrow: value } }) : null)), h('div', { className: 'wp-stats' }, h(StatChip, { label: '已完成', value: counts.done, tone: 'ok', icon: 'check' }), counts.doing > 0 ? h(StatChip, { label: '正在进行', value: counts.doing, tone: 'busy', icon: 'clock' }) : null, counts.waiting > 0 ? h(StatChip, { label: '在等前面', value: counts.waiting, tone: 'idle', icon: 'clock' }) : null, counts.blocked > 0 ? h(StatChip, { label: '卡住了', value: counts.blocked, tone: 'bad', icon: 'alert' }) : null, counts.skipped > 0 ? h(StatChip, { label: '已跳过', value: counts.skipped, tone: 'skip', icon: 'cancel' }) : null));
+        'aria-label': `Progress ${percent}%`,
+    }, parts.map(([key, value]) => value > 0 ? h('span', { key, className: `wp-progress-part is-${key}`, style: { flexGrow: value } }) : null)), h('div', { className: 'wp-stats' }, h(StatChip, { label: 'Done', value: counts.done, tone: 'ok', icon: 'check' }), counts.doing > 0 ? h(StatChip, { label: 'In progress', value: counts.doing, tone: 'busy', icon: 'clock' }) : null, counts.waiting > 0 ? h(StatChip, { label: 'Waiting on previous', value: counts.waiting, tone: 'idle', icon: 'clock' }) : null, counts.blocked > 0 ? h(StatChip, { label: 'Blocked', value: counts.blocked, tone: 'bad', icon: 'alert' }) : null, counts.skipped > 0 ? h(StatChip, { label: 'Skipped', value: counts.skipped, tone: 'skip', icon: 'cancel' }) : null));
 }
-/* ═══════════════════════ 十五、计划列表 ═══════════════════════ */
+/* ═══════════════════════ 15. Plan list ═══════════════════════ */
 function PlanListItem(props) {
     const row = props.row;
     const percent = row.total > 0 ? Math.round((row.done / row.total) * 100) : 0;
@@ -1129,8 +1130,8 @@ function PlanListItem(props) {
         onClick: () => props.onSelect(row.planId),
         'aria-current': props.active ? 'page' : undefined,
     }, h('span', { className: 'wp-plan-row-top' }, h(StateDot, { state: row.state }), h('span', { className: 'wp-plan-row-state' }, stateLabel(row.state)), row.sessionOnline === false && row.state !== 'done' && row.state !== 'cancelled'
-        ? h('span', { className: 'wp-tag' }, '离线')
-        : null, props.active ? h('span', { className: 'wp-tag wp-current' }, '当前') : null, h('span', { className: 'wp-plan-row-time' }, fmtRelative(row.updatedAt, props.now))), h('span', { className: 'wp-plan-row-title', title: row.task }, shortTask(row.task)), h('span', { className: 'wp-plan-row-meta' }, h('span', { className: 'wp-mini-bar', 'aria-hidden': 'true' }, h('span', { className: 'wp-mini-bar-fill', style: { width: `${percent}%` } })), h('span', null, row.total > 0 ? `${row.done} / ${row.total} 个环节` : `${percent}%`)));
+        ? h('span', { className: 'wp-tag' }, 'Offline')
+        : null, props.active ? h('span', { className: 'wp-tag wp-current' }, 'Current') : null, h('span', { className: 'wp-plan-row-time' }, fmtRelative(row.updatedAt, props.now))), h('span', { className: 'wp-plan-row-title', title: row.task }, shortTask(row.task)), h('span', { className: 'wp-plan-row-meta' }, h('span', { className: 'wp-mini-bar', 'aria-hidden': 'true' }, h('span', { className: 'wp-mini-bar-fill', style: { width: `${percent}%` } })), h('span', null, row.total > 0 ? `${row.done} / ${row.total} steps` : `${percent}%`)));
 }
 function PlanList(props) {
     const active = props.rows.filter((row) => row.state !== 'done' && row.state !== 'cancelled' && row.sessionOnline !== false);
@@ -1138,8 +1139,8 @@ function PlanList(props) {
     const done = props.rows.filter((row) => row.state === 'done');
     const ended = props.rows.filter((row) => row.state === 'cancelled');
     const renderRows = (list) => list.map((row) => h(PlanListItem, { key: row.planId, row, active: props.selected === row.planId, onSelect: props.onSelect, t: props.t, now: props.now }));
-    return h('div', { className: 'wp-list' }, h('div', { className: 'wp-list-head' }, h('h2', { className: 'wp-list-title' }, props.t('listTitle')), h('span', { className: 'wp-list-count' }, `${props.rows.length} 个`)), props.rows.length === 0 ? h('div', { className: 'wp-list-empty' }, '还没有计划') : null, active.length > 0
-        ? h('div', null, h('div', { className: 'wp-list-group' }, '进行中'), renderRows(active))
+    return h('div', { className: 'wp-list' }, h('div', { className: 'wp-list-head' }, h('h2', { className: 'wp-list-title' }, props.t('listTitle')), h('span', { className: 'wp-list-count' }, `${props.rows.length}`)), props.rows.length === 0 ? h('div', { className: 'wp-list-empty' }, 'No plans yet') : null, active.length > 0
+        ? h('div', null, h('div', { className: 'wp-list-group' }, 'In progress'), renderRows(active))
         : null, stale.length > 0
         ? h('details', { className: 'wp-list-ended wp-list-stale', open: stale.some((row) => row.planId === props.selected) ? true : undefined }, h('summary', { className: 'wp-stale-summary' }, h('span', null, `${props.t('staleGroup')}（${stale.length}）`), props.onCleanupStale
             ? h('button', {
@@ -1153,20 +1154,20 @@ function PlanList(props) {
             }, props.t('cleanupStale'))
             : null), renderRows(stale))
         : null, done.length > 0
-        ? h('div', null, h('div', { className: 'wp-list-group' }, '最近完成'), renderRows(done.slice(0, 5)), done.length > 5
-            ? h('details', { className: 'wp-list-ended', open: done.slice(5).some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `更早完成（${done.length - 5}）`), renderRows(done.slice(5)))
+        ? h('div', null, h('div', { className: 'wp-list-group' }, 'Recently completed'), renderRows(done.slice(0, 5)), done.length > 5
+            ? h('details', { className: 'wp-list-ended', open: done.slice(5).some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `Earlier completed (${done.length - 5})`), renderRows(done.slice(5)))
             : null)
         : null, ended.length > 0
-        ? h('details', { className: 'wp-list-ended', open: ended.some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `已结束（${ended.length}）`), renderRows(ended))
+        ? h('details', { className: 'wp-list-ended', open: ended.some((row) => row.planId === props.selected) ? true : undefined }, h('summary', null, `Ended (${ended.length})`), renderRows(ended))
         : null);
 }
-/* ═══════════════════════ 十六、首屏大卡片（大按钮 + 更多） ═══════════════════════ */
+/* ═══════════════════════ 16. Hero card (big button + more) ═══════════════════════ */
 function TaskTitle(props) {
     const React = ReactImpl;
     const [expanded, setExpanded] = React.useState(false);
     const long = props.text.length > 140;
     return h('div', { className: 'wp-hero-title-wrap' }, h('h1', { className: `wp-hero-title ${long && !expanded ? 'is-clamped' : ''}`, id: 'wp-hero-title', title: props.text }, props.text), long
-        ? h('button', { type: 'button', className: 'wp-link-btn', onClick: () => setExpanded(!expanded), 'aria-expanded': expanded }, expanded ? '收起' : '展开全文')
+        ? h('button', { type: 'button', className: 'wp-link-btn', onClick: () => setExpanded(!expanded), 'aria-expanded': expanded }, expanded ? 'Collapse' : 'Show full text')
         : null);
 }
 function primaryButtonIcon(action) {
@@ -1186,7 +1187,7 @@ function primaryButtonIcon(action) {
         return 'play';
     return 'check';
 }
-/** 「更多」：不常用操作收在这里，首屏只留一个大按钮。 */
+/** "More": less common actions live here; the first screen keeps only one big button. */
 function MorePanel(props) {
     const detail = props.detail;
     const canManage = detail.state !== 'done' && detail.state !== 'cancelled';
@@ -1212,9 +1213,9 @@ function HeroCard(props) {
         ? (detail.phases ?? []).find((phase) => phase.id === pendingGate.phaseId)
         : null;
     return h('section', { className: `wp-hero tone-${meta.tone}`, 'aria-labelledby': 'wp-hero-title' }, h('div', { className: 'wp-hero-lead' }, h('div', { className: `wp-state-orb tone-${meta.tone}`, 'aria-hidden': 'true' }, h(Icon, { name: meta.icon, size: 24 })), h('div', { className: 'wp-hero-lead-main' }, h('div', { className: 'wp-hero-eyebrow' }, h('span', null, props.t('currentPlan')), h('span', { role: 'status', 'aria-live': 'polite' }, h(StatePill, { state: detail.state })), detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled'
-        ? h('span', { className: 'wp-tag' }, '会话已离线')
-        : null), h(TaskTitle, { key: detail.planId, text: shortTask(detail.task) }), h('p', { className: 'wp-hero-hint' }, meta.hint), h('div', { className: 'wp-hero-meta' }, h('span', null, `更新于 ${detail.updatedAt ? fmtRelative(detail.updatedAt) : '刚刚'}`), h('span', null, `${stageCount} 个阶段 · ${counts.total} 个环节`)))), 
-    // ★ 大按钮：整张卡片最显眼的东西，随状态自动变化
+        ? h('span', { className: 'wp-tag' }, 'Session offline')
+        : null), h(TaskTitle, { key: detail.planId, text: shortTask(detail.task) }), h('p', { className: 'wp-hero-hint' }, meta.hint), h('div', { className: 'wp-hero-meta' }, h('span', null, `Updated ${detail.updatedAt ? fmtRelative(detail.updatedAt) : 'just now'}`), h('span', null, `${stageCount} phases · ${counts.total} steps`)))), 
+    // ★ Big button: the most prominent thing on the card; changes automatically with state
     h('div', { className: 'wp-primary-zone' }, primary
         ? h(Button, {
             variant: 'primary',
@@ -1240,21 +1241,21 @@ function HeroCard(props) {
             },
         }), h('span', null, item.text + (item.required ? ' (' + props.t('requiredMark') + ')' : '')))), h('div', { className: 'wp-callout-hint' }, props.t('checklistHint')))
         : null, answers.length > 0
-        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), '已确认口径（按这些执行）'), answers.map((item, index) => h('div', { key: index, className: 'wp-confirmed-item' }, `${item.question} → ${item.answer}`)))
+        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Confirmed scope (these are what will be executed)'), answers.map((item, index) => h('div', { key: index, className: 'wp-confirmed-item' }, `${item.question} → ${item.answer}`)))
         : null, h(ProgressBlock, { counts, percent }), h('div', { className: 'wp-hero-grid' }, h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('nowDoing')), h('p', { className: 'wp-cell-text' }, nowDoingText(detail, running))), h('div', { className: 'wp-hero-cell' }, h('h3', { className: 'wp-cell-title' }, props.t('needYou')), h('p', { className: 'wp-cell-text' }, needYouText(detail)))), pendingQuestions.length > 0
-        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), '需要你回答'), h('ul', { className: 'wp-questions' }, pendingQuestions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, '切回对话窗口回答我，回答完计划会自动继续。'))
+        ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Needs your answer'), h('ul', { className: 'wp-questions' }, pendingQuestions.map((question, index) => h('li', { key: index }, question))), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'outline', icon: 'copy', onClick: () => props.onAction('copy') }, props.t('copyQuestion'))), h('div', { className: 'wp-callout-hint' }, 'Switch back to the conversation and answer; the plan continues automatically after you do.'))
         : null, detail.sessionOnline === false && detail.state !== 'done' && detail.state !== 'cancelled'
-        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), '所在对话窗口已关闭'), h('p', { className: 'wp-callout-text' }, '这个计划所属的聊天会话已不在线，所以状态不会再自动变化。你可以直接点「归档收走」清理掉，或回到原对话窗口继续。'))
+        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Its conversation window is closed'), h('p', { className: 'wp-callout-text' }, 'The chat session this plan belongs to is offline, so its status will no longer update automatically. You can click "Archive" to clear it right away, or go back to the original conversation to continue.'))
         : null, detail.reconciledByHost === true && detail.state === 'done'
-        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), '已与主对话交付结果自动对账结项'))
+        ? h('div', { className: 'wp-confirmed' }, h('div', { className: 'wp-confirmed-title' }, h(Icon, { name: 'check', size: 15 }), 'Automatically reconciled and closed against the delivered result in the main conversation'))
         : null, detail.state === 'paused' && detail.budgetShort
-        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), '预算额度不足已暂停'), h('p', { className: 'wp-callout-text' }, detail.recommendedBudget
-            ? `当前已用额度接近上限，建议调高至 ${(detail.recommendedBudget / 10000).toFixed(0)} 万 tokens 后继续。`
-            : '当前预算额度不足，请先调高额度后再继续执行。'), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', icon: 'play', onClick: () => props.onBudget?.() }, props.t('saveAndResume'))))
+        ? h('div', { className: 'wp-callout tone-warn' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Paused: budget exhausted'), h('p', { className: 'wp-callout-text' }, detail.recommendedBudget
+            ? `Current usage is close to the limit; consider raising it to ${(detail.recommendedBudget / 10000).toFixed(0)}0k tokens before continuing.`
+            : 'The current budget is exhausted; raise it before continuing.'), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', icon: 'play', onClick: () => props.onBudget?.() }, props.t('saveAndResume'))))
         : null, blocked.length > 0 && detail.state === 'blocked'
-        ? h('div', { className: 'wp-callout tone-bad' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), '卡住的原因'), h('p', { className: 'wp-callout-text' }, blocked[0] ? failureText(blocked[0]) || '这一步没有通过检查。' : '这一步没有通过检查。'), h('div', { className: 'wp-callout-hint' }, '重试只会补没通过的环节，已经完成的不会重跑。'))
+        ? h('div', { className: 'wp-callout tone-bad' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), 'Why it is blocked'), h('p', { className: 'wp-callout-text' }, blocked[0] ? failureText(blocked[0]) || 'This step did not pass its checks.' : 'This step did not pass its checks.'), h('div', { className: 'wp-callout-hint' }, 'Retrying only makes up failed steps; completed work is not rerun.'))
         : null, 
-    // ★ 更多：高级操作收进来
+    // ★ More: advanced actions tucked inside
     h(MorePanel, {
         detail,
         t: props.t,
@@ -1266,7 +1267,7 @@ function HeroCard(props) {
         onRefresh: props.onRefresh ?? (() => { }),
     }));
 }
-/* ═══════════════════════ 十七、证据、环节、阶段 ═══════════════════════ */
+/* ═══════════════════════ 17. Evidence, steps, phases ═══════════════════════ */
 function EvidenceDetails(props) {
     const checks = props.node.report?.checks ?? [];
     const acceptanceById = new Map(props.node.acceptance.map((item) => [item.id, item.text]));
@@ -1277,17 +1278,17 @@ function EvidenceDetails(props) {
         return h('div', { className: 'wp-evidence-empty' }, h(Icon, { name: 'circle', size: 14 }), props.t('noChecks'));
     }
     const sorted = [...checks].sort((left, right) => (left.result === 'fail' ? -1 : 0) - (right.result === 'fail' ? -1 : 0));
-    return h('details', { className: 'wp-evidence' }, h('summary', null, h(Icon, { name: fail > 0 ? 'alert' : 'check', size: 15 }), h(Icon, { name: 'chevron', size: 12 }), fail > 0 ? `${fail} 项未通过，${pass} 项通过` : `${pass} 项检查全部通过（点开）`), h('div', { className: 'wp-checks' }, sorted.map((check, index) => h('div', {
+    return h('details', { className: 'wp-evidence' }, h('summary', null, h(Icon, { name: fail > 0 ? 'alert' : 'check', size: 15 }), h(Icon, { name: 'chevron', size: 12 }), fail > 0 ? `${fail} failed, ${pass} passed` : `${pass} checks all passed (click to open)`), h('div', { className: 'wp-checks' }, sorted.map((check, index) => h('div', {
         key: index,
         className: `wp-check ${check.result === 'fail' ? 'is-fail' : check.result === 'pass' ? 'is-pass' : ''}`,
-    }, h('span', { className: 'wp-check-icon' }, h(Icon, { name: check.result === 'fail' ? 'alert' : check.result === 'pass' ? 'check' : 'clock', size: 14 })), h('div', { className: 'wp-check-body' }, h('div', { className: 'wp-check-title' }, acceptanceById.get(check.id ?? '') ?? check.criterion ?? '检查项'), h('div', { className: 'wp-check-evidence' }, check.evidence || '没有写凭据'))))), artifacts.length > 0 ? h('div', { className: 'wp-artifacts' }, `产出文件：${artifacts.length} 个`) : null);
+    }, h('span', { className: 'wp-check-icon' }, h(Icon, { name: check.result === 'fail' ? 'alert' : check.result === 'pass' ? 'check' : 'clock', size: 14 })), h('div', { className: 'wp-check-body' }, h('div', { className: 'wp-check-title' }, acceptanceById.get(check.id ?? '') ?? check.criterion ?? 'Check item'), h('div', { className: 'wp-check-evidence' }, check.evidence || 'No evidence recorded'))))), artifacts.length > 0 ? h('div', { className: 'wp-artifacts' }, `Artifacts: ${artifacts.length}`) : null);
 }
 const EFFORT_LABELS = {
-    low: '轻思考',
-    medium: '常规思考',
-    high: '深思考',
-    xhigh: '很深思考',
-    max: '最高档',
+    low: 'Light reasoning',
+    medium: 'Standard reasoning',
+    high: 'Deep reasoning',
+    xhigh: 'Very deep reasoning',
+    max: 'Max',
 };
 function effortLabel(level) {
     return EFFORT_LABELS[level] ?? level;
@@ -1297,8 +1298,8 @@ function NodeCard(props) {
     const meta = stateMeta(node.state, 'node');
     const summary = node.report?.summary || node.goal || node.deliverable;
     return h('article', { className: `wp-step tone-${meta.tone}` }, h('div', { className: 'wp-step-head' }, h('span', { className: 'wp-step-state' }, h('span', { className: `wp-step-state-icon tone-${meta.tone}` }, h(Icon, { name: meta.icon, size: 16 })), meta.label), h('h3', { className: 'wp-step-title' }, nodeDisplayTitle(node)), node.effort
-        ? h('span', { className: 'wp-pill', title: node.effortReason || `推理档位：${node.effort}` }, effortLabel(node.effort))
-        : null, node.attempts > 1 ? h('span', { className: 'wp-step-attempts' }, `第 ${node.attempts} 次尝试`) : null), summary ? h('p', { className: 'wp-step-summary' }, summary.slice(0, 240)) : null, node.deliverable && node.deliverable !== summary ? h('div', { className: 'wp-step-meta' }, `要交的东西：${node.deliverable}`) : null, node.state === 'blocked' ? h('div', { className: 'wp-step-fail' }, failureText(node) || '这一步没有通过检查。') : null, h(EvidenceDetails, { node, t: props.t }), node.verify?.gaps?.length ? h('div', { className: 'wp-gaps' }, node.verify.gaps.slice(0, 3).join('；')) : null, h('div', { className: 'wp-step-tech' }, h('details', null, h('summary', null, '技术编号'), h('div', { className: 'wp-tech-line' }, `${node.id} · ${node.kind}${node.readOnly ? ' · 只读' : ''}`))));
+        ? h('span', { className: 'wp-pill', title: node.effortReason || `Reasoning effort: ${node.effort}` }, effortLabel(node.effort))
+        : null, node.attempts > 1 ? h('span', { className: 'wp-step-attempts' }, `Attempt ${node.attempts}`) : null), summary ? h('p', { className: 'wp-step-summary' }, summary.slice(0, 240)) : null, node.deliverable && node.deliverable !== summary ? h('div', { className: 'wp-step-meta' }, `Deliverable: ${node.deliverable}`) : null, node.state === 'blocked' ? h('div', { className: 'wp-step-fail' }, failureText(node) || 'This step did not pass its checks.') : null, h(EvidenceDetails, { node, t: props.t }), node.verify?.gaps?.length ? h('div', { className: 'wp-gaps' }, node.verify.gaps.slice(0, 3).join('；')) : null, h('div', { className: 'wp-step-tech' }, h('details', null, h('summary', null, 'Technical ID'), h('div', { className: 'wp-tech-line' }, `${node.id} · ${node.kind}${node.readOnly ? ' · read-only' : ''}`))));
 }
 function PackageCard(props) {
     const pkg = props.pkg;
@@ -1307,13 +1308,13 @@ function PackageCard(props) {
     const [initialOpen] = ReactImpl.useState(props.open === true);
     const lanes = props.lanes;
     const done = lanes.filter((lane) => lane.state === 'done').length;
-    return h('details', { className: `wp-stage tone-${meta.tone}`, open: initialOpen ? true : undefined }, h('summary', { className: 'wp-stage-summary' }, h('span', { className: 'wp-stage-index' }, String(index + 1)), h('span', { className: 'wp-stage-main' }, h('span', { className: 'wp-stage-title' }, `第 ${index + 1} 阶段 · ${pkg.title || '未命名阶段'}`), h('span', { className: 'wp-stage-meta' }, lanes.length > 0 ? `${lanes.length} 个可以同时做的小任务` : '一个环节', lanes.length > 0 ? ` · ${done}/${lanes.length} 完成` : '')), h(StatePill, { state: pkg.state, kind: 'node' }), h('span', { className: 'wp-stage-chevron' }, h(Icon, { name: 'chevron', size: 16 }))), h('div', { className: 'wp-stage-body' }, pkg.goal ? h('p', { className: 'wp-stage-goal' }, pkg.goal.slice(0, 220)) : null, lanes.length > 0
+    return h('details', { className: `wp-stage tone-${meta.tone}`, open: initialOpen ? true : undefined }, h('summary', { className: 'wp-stage-summary' }, h('span', { className: 'wp-stage-index' }, String(index + 1)), h('span', { className: 'wp-stage-main' }, h('span', { className: 'wp-stage-title' }, `Phase ${index + 1} · ${pkg.title || 'Untitled phase'}`), h('span', { className: 'wp-stage-meta' }, lanes.length > 0 ? `${lanes.length} small tasks that can run in parallel` : 'One step', lanes.length > 0 ? ` · ${done}/${lanes.length} done` : '')), h(StatePill, { state: pkg.state, kind: 'node' }), h('span', { className: 'wp-stage-chevron' }, h(Icon, { name: 'chevron', size: 16 }))), h('div', { className: 'wp-stage-body' }, pkg.goal ? h('p', { className: 'wp-stage-goal' }, pkg.goal.slice(0, 220)) : null, lanes.length > 0
         ? h('div', { className: 'wp-lanes' }, lanes.map((lane) => h(NodeCard, { key: lane.id, node: lane, t: props.t })))
         : h(NodeCard, { node: pkg, t: props.t }), props.merge
         ? h('div', { className: 'wp-merge' }, h('div', { className: 'wp-merge-label' }, props.t('mergeTitle')), h(NodeCard, { node: props.merge, t: props.t }))
         : null));
 }
-/* ═══════════════════════ 十八、结果区 ═══════════════════════ */
+/* ═══════════════════════ 18. Results section ═══════════════════════ */
 function ResultEvidence(props) {
     const report = props.node.report;
     if (!report)
@@ -1326,12 +1327,12 @@ function ResultEvidence(props) {
     const fail = checks.filter((check) => check.result === 'fail').length;
     if (checks.length === 0 && facts.length === 0 && commands.length === 0 && gaps.length === 0)
         return null;
-    return h('details', { className: 'wp-result-evidence' }, h('summary', null, h(Icon, { name: 'chevron', size: 13 }), `检查凭据 · ${pass} 通过${fail > 0 ? ` / ${fail} 未通过` : ''}${facts.length > 0 ? ` · ${facts.length} 条事实（点开）` : ''}`), checks.length > 0
-        ? h('div', { className: 'wp-checks' }, checks.map((check, index) => h('div', { key: index, className: `wp-check ${check.result === 'fail' ? 'is-fail' : check.result === 'pass' ? 'is-pass' : ''}` }, h('span', { className: 'wp-check-icon' }, h(Icon, { name: check.result === 'fail' ? 'alert' : check.result === 'pass' ? 'check' : 'clock', size: 14 })), h('div', { className: 'wp-check-body' }, h('div', { className: 'wp-check-title' }, check.criterion || check.id || '检查项'), h('div', { className: 'wp-check-evidence' }, check.evidence || '没有写凭据')))))
+    return h('details', { className: 'wp-result-evidence' }, h('summary', null, h(Icon, { name: 'chevron', size: 13 }), `Check evidence · ${pass} passed${fail > 0 ? ` / ${fail} failed` : ''}${facts.length > 0 ? ` · ${facts.length} facts (click to open)` : ''}`), checks.length > 0
+        ? h('div', { className: 'wp-checks' }, checks.map((check, index) => h('div', { key: index, className: `wp-check ${check.result === 'fail' ? 'is-fail' : check.result === 'pass' ? 'is-pass' : ''}` }, h('span', { className: 'wp-check-icon' }, h(Icon, { name: check.result === 'fail' ? 'alert' : check.result === 'pass' ? 'check' : 'clock', size: 14 })), h('div', { className: 'wp-check-body' }, h('div', { className: 'wp-check-title' }, check.criterion || check.id || 'Check item'), h('div', { className: 'wp-check-evidence' }, check.evidence || 'No evidence recorded')))))
         : null, facts.length > 0
         ? h('div', { className: 'wp-result-facts' }, facts.map(([key, value], index) => h('div', { key: index, className: 'wp-result-fact' }, h('span', { className: 'wp-result-fact-key' }, key), h('span', { className: 'wp-result-fact-value' }, factText(value)))))
         : null, commands.length > 0
-        ? h('div', { className: 'wp-result-commands' }, h('div', { className: 'wp-result-files-title' }, `执行过的命令（${commands.length}）`), commands.map((command, index) => h('div', { key: index, className: 'wp-tech-line' }, `${command.cmd ?? ''} → 退出码 ${command.exit ?? '无'}`)))
+        ? h('div', { className: 'wp-result-commands' }, h('div', { className: 'wp-result-files-title' }, `Commands executed (${commands.length})`), commands.map((command, index) => h('div', { key: index, className: 'wp-tech-line' }, `${command.cmd ?? ''} → exit code ${command.exit ?? 'none'}`)))
         : null, gaps.length > 0 ? h('div', { className: 'wp-gaps' }, gaps.join('；')) : null);
 }
 function ResultsSection(props) {
@@ -1351,8 +1352,8 @@ function ResultsSection(props) {
         const fileLike = /\.[A-Za-z0-9]{1,8}$/.test(node.deliverable);
         const missing = fileLike && !artifacts.some((artifact) => artifact.path === node.deliverable);
         return {
-            title: node.kind === 'merge' ? `汇总 · ${node.title}` : node.kind === 'lane' ? `小任务 · ${node.title}` : `阶段 · ${node.title}`,
-            summary: node.report?.summary || (node.deliverable ? `产出：${node.deliverable}` : '已完成'),
+            title: node.kind === 'merge' ? `Merged · ${node.title}` : node.kind === 'lane' ? `Small task · ${node.title}` : `Phase · ${node.title}`,
+            summary: node.report?.summary || (node.deliverable ? `Deliverable: ${node.deliverable}` : 'Done'),
             missing,
             node,
         };
@@ -1362,16 +1363,16 @@ function ResultsSection(props) {
         return null;
     const subParts = [];
     if (artifacts.length > 0)
-        subParts.push(`${artifacts.length} 个产出文件`);
+        subParts.push(`${artifacts.length} artifact files`);
     if (summaries.length > 0)
-        subParts.push(`${summaries.length} 个环节结论`);
-    return h('section', { className: 'wp-section wp-results', id: 'wp-results' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, '结果'), h('span', { className: 'wp-section-sub' }, subParts.length > 0 ? `已经做出来的东西 · ${subParts.join(' · ')}` : '已经做出来的东西')), empty ? null : h('p', { className: 'wp-results-guide' }, '先看产出文件（点「查看内容」能读到完整正文），再看每个环节的结论和检查凭据。'), artifacts.length > 0
-        ? h('div', { className: 'wp-result-files' }, h('div', { className: 'wp-result-files-title' }, '产出文件（点「查看内容」直接看正文）'), artifacts.map((artifact, index) => h('div', { key: index, className: 'wp-result-file' }, h('div', { className: 'wp-result-file-main' }, h('span', { className: 'wp-result-path', title: artifact.path }, artifact.path), artifact.bytes > 0 ? h('span', { className: 'wp-result-bytes' }, `${artifact.bytes} 字节`) : null), h('div', { className: 'wp-result-file-actions' }, h(Button, { variant: 'outline', onClick: () => props.onOpenArtifact(artifact.path), ariaLabel: '查看文件内容' }, '查看内容'), h(Button, { variant: 'ghost', icon: 'copy', onClick: () => props.onCopy(artifact.path), ariaLabel: '复制路径' }, '复制')))))
+        subParts.push(`${summaries.length} step conclusions`);
+    return h('section', { className: 'wp-section wp-results', id: 'wp-results' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, 'Results'), h('span', { className: 'wp-section-sub' }, subParts.length > 0 ? `What has been produced · ${subParts.join(' · ')}` : 'What has been produced')), empty ? null : h('p', { className: 'wp-results-guide' }, 'Start with the artifact files (click "View content" to read the full text), then look at each step\'s conclusion and check evidence.'), artifacts.length > 0
+        ? h('div', { className: 'wp-result-files' }, h('div', { className: 'wp-result-files-title' }, 'Artifact files (click "View content" to read the text directly)'), artifacts.map((artifact, index) => h('div', { key: index, className: 'wp-result-file' }, h('div', { className: 'wp-result-file-main' }, h('span', { className: 'wp-result-path', title: artifact.path }, artifact.path), artifact.bytes > 0 ? h('span', { className: 'wp-result-bytes' }, `${artifact.bytes} bytes`) : null), h('div', { className: 'wp-result-file-actions' }, h(Button, { variant: 'outline', onClick: () => props.onOpenArtifact(artifact.path), ariaLabel: 'View file content' }, 'View content'), h(Button, { variant: 'ghost', icon: 'copy', onClick: () => props.onCopy(artifact.path), ariaLabel: 'Copy path' }, 'Copy')))))
         : empty
-            ? h('div', { className: 'wp-result-summary' }, '这个计划没有单独的产出文件；每个环节的检查结果在下面。')
+            ? h('div', { className: 'wp-result-summary' }, 'This plan has no standalone artifact files; each step\'s check results are below.')
             : null, summaries.length > 0
-        ? h('div', { className: 'wp-result-list' }, summaries.map((item, index) => h('div', { key: index, className: 'wp-result-item' }, h('div', { className: 'wp-result-title' }, item.title), h('div', { className: 'wp-result-summary' }, item.summary), item.missing ? h('div', { className: 'wp-result-missing' }, '声明的最终文件没有出现在产出文件清单里，可能没有真正生成。') : null, h(ResultEvidence, { node: item.node }))))
-        : null, h('div', { className: 'wp-result-end' }, h('span', null, `以上是全部结果：${artifacts.length} 个文件 · ${summaries.length} 个环节；下面是执行过程和技术细节`), props.onBack ? h(Button, { variant: 'outline', icon: 'back', onClick: props.onBack }, props.backLabel ?? '返回详情') : null));
+        ? h('div', { className: 'wp-result-list' }, summaries.map((item, index) => h('div', { key: index, className: 'wp-result-item' }, h('div', { className: 'wp-result-title' }, item.title), h('div', { className: 'wp-result-summary' }, item.summary), item.missing ? h('div', { className: 'wp-result-missing' }, 'A declared final file is not in the artifact list and may not have been generated.') : null, h(ResultEvidence, { node: item.node }))))
+        : null, h('div', { className: 'wp-result-end' }, h('span', null, `That is the complete result: ${artifacts.length} files · ${summaries.length} steps; the execution process and technical details follow`), props.onBack ? h(Button, { variant: 'outline', icon: 'back', onClick: props.onBack }, props.backLabel ?? 'Back to details') : null));
 }
 function StepsSection(props) {
     const groups = groupNodes(props.detail.nodes);
@@ -1388,7 +1389,7 @@ function StepsSection(props) {
         if (merge.parentId)
             mergeByParent.set(merge.parentId, merge);
     }
-    return h('section', { className: 'wp-section', id: 'wp-steps' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, '执行过程'), h('span', { className: 'wp-section-sub' }, `${groups.packages.length} 个阶段 · ${props.detail.nodes.length} 个环节`)), groups.packages.map((pkg, index) => h(PackageCard, {
+    return h('section', { className: 'wp-section', id: 'wp-steps' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, 'Execution process'), h('span', { className: 'wp-section-sub' }, `${groups.packages.length} phases · ${props.detail.nodes.length} steps`)), groups.packages.map((pkg, index) => h(PackageCard, {
         key: `${props.detail.planId}:${pkg.id}`,
         pkg,
         lanes: lanesByParent.get(pkg.id) ?? [],
@@ -1398,32 +1399,32 @@ function StepsSection(props) {
         open: index === 0 || pkg.state === 'running' || pkg.state === 'blocked',
     })), groups.others.map((node) => h(NodeCard, { key: node.id, node, t: props.t })));
 }
-/* ═══════════════════════ 十九、折叠详情 ═══════════════════════ */
+/* ═══════════════════════ 19. Collapsible details ═══════════════════════ */
 function UsageDetails(props) {
     const usage = props.detail.usage;
     const max = props.detail.budget.maxTokens ?? 0;
     const used = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0) + (usage.estimatedTokens ?? 0);
     const percent = max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
-    return h('details', { className: 'wp-section wp-fold' }, h('summary', null, h('span', null, `用量与额度 · ${percent}%`), h('span', { className: 'wp-fold-hint' }, `${fmtTokens(used)} / ${fmtTokens(max)} tokens`)), h('div', { className: 'wp-fold-body' }, h('div', { className: 'wp-usage-bar' }, h('span', { style: { width: `${percent}%` } })), h('div', { className: 'wp-kv-list' }, h('span', null, `请求 ${usage.requests ?? 0} 次`), h('span', null, `输入 ${fmtTokens(usage.inputTokens)}`), h('span', null, `输出 ${fmtTokens(usage.outputTokens)}`), h('span', null, `缓存 ${fmtTokens((usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0))}`)), props.detail.state !== 'done' && props.detail.state !== 'cancelled'
+    return h('details', { className: 'wp-section wp-fold' }, h('summary', null, h('span', null, `Usage & budget · ${percent}%`), h('span', { className: 'wp-fold-hint' }, `${fmtTokens(used)} / ${fmtTokens(max)} tokens`)), h('div', { className: 'wp-fold-body' }, h('div', { className: 'wp-usage-bar' }, h('span', { style: { width: `${percent}%` } })), h('div', { className: 'wp-kv-list' }, h('span', null, `Requests: ${usage.requests ?? 0}`), h('span', null, `Input ${fmtTokens(usage.inputTokens)}`), h('span', null, `Output ${fmtTokens(usage.outputTokens)}`), h('span', null, `Cache ${fmtTokens((usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0))}`)), props.detail.state !== 'done' && props.detail.state !== 'cancelled'
         ? h(Button, { variant: 'outline', onClick: props.onBudget }, props.t('budgetTitle'))
         : null));
 }
 function ActivityDetails(props) {
     if (props.detail.decisions.length === 0)
         return null;
-    return h('details', { className: 'wp-section wp-fold' }, h('summary', null, `操作记录（${props.detail.decisions.length} 条）`), h('div', { className: 'wp-fold-body' }, h('ul', { className: 'wp-activity' }, props.detail.decisions.map((entry, index) => h('li', { key: index }, h('span', { className: 'wp-activity-time' }, formatClock(entry.at)), h('span', { className: 'wp-activity-text' }, humanAction(entry.action)), entry.reason ? h('span', { className: 'wp-activity-reason' }, entry.reason) : null)))));
+    return h('details', { className: 'wp-section wp-fold' }, h('summary', null, `Action log (${props.detail.decisions.length})`), h('div', { className: 'wp-fold-body' }, h('ul', { className: 'wp-activity' }, props.detail.decisions.map((entry, index) => h('li', { key: index }, h('span', { className: 'wp-activity-time' }, formatClock(entry.at)), h('span', { className: 'wp-activity-text' }, humanAction(entry.action)), entry.reason ? h('span', { className: 'wp-activity-reason' }, entry.reason) : null)))));
 }
 function TechDetails(props) {
     const detail = props.detail;
-    return h('details', { className: 'wp-section wp-fold wp-tech', open: props.open ? true : undefined }, h('summary', null, props.t('tech')), h('div', { className: 'wp-fold-body' }, h('div', { className: 'wp-kv-list' }, h('span', null, `计划编号：${detail.planId}`), h('span', null, `原始状态：${detail.state}`), h('span', null, `环节数：${detail.nodes.length}`), h('span', null, `额度：${fmtTokens(detail.budget.maxTokens)} tokens`)), h('div', { className: 'wp-tech-nodes' }, detail.nodes.map((node) => h('div', { key: node.id, className: 'wp-tech-line' }, `${node.id} · ${node.kind} · ${node.state}${node.effort ? ` · ${node.effort}` : ''}${node.covers.length > 0 ? ` · 覆盖 ${node.covers.join(',')}` : ''}${node.readOnly ? ' · 只读' : ''}`))), detail.requirements.length > 0
-        ? h('details', null, h('summary', null, `需求清单（${detail.requirements.length} 条）`), h('ul', { className: 'wp-tech-list' }, detail.requirements.map((item, index) => h('li', { key: index }, `${item.id}：${item.text}`))))
+    return h('details', { className: 'wp-section wp-fold wp-tech', open: props.open ? true : undefined }, h('summary', null, props.t('tech')), h('div', { className: 'wp-fold-body' }, h('div', { className: 'wp-kv-list' }, h('span', null, `Plan ID: ${detail.planId}`), h('span', null, `Raw state: ${detail.state}`), h('span', null, `Steps: ${detail.nodes.length}`), h('span', null, `Budget: ${fmtTokens(detail.budget.maxTokens)} tokens`)), h('div', { className: 'wp-tech-nodes' }, detail.nodes.map((node) => h('div', { key: node.id, className: 'wp-tech-line' }, `${node.id} · ${node.kind} · ${node.state}${node.effort ? ` · ${node.effort}` : ''}${node.covers.length > 0 ? ` · covers ${node.covers.join(',')}` : ''}${node.readOnly ? ' · read-only' : ''}`))), detail.requirements.length > 0
+        ? h('details', null, h('summary', null, `Requirements (${detail.requirements.length})`), h('ul', { className: 'wp-tech-list' }, detail.requirements.map((item, index) => h('li', { key: index }, `${item.id}：${item.text}`))))
         : null, detail.decisions.length > 0
-        ? h('div', null, h('div', { className: 'wp-tech-sub' }, '操作记录（原始）'), h('ul', { className: 'wp-tech-list' }, detail.decisions.map((entry, index) => h('li', { key: index }, `${formatClock(entry.at)} ${entry.action}${entry.nodeId ? ` · ${entry.nodeId}` : ''}：${entry.reason}`))))
-        : null, h('div', null, h('div', { className: 'wp-tech-sub' }, '过程记录'), detail.notes.length > 0
+        ? h('div', null, h('div', { className: 'wp-tech-sub' }, 'Action log (raw)'), h('ul', { className: 'wp-tech-list' }, detail.decisions.map((entry, index) => h('li', { key: index }, `${formatClock(entry.at)} ${entry.action}${entry.nodeId ? ` · ${entry.nodeId}` : ''}：${entry.reason}`))))
+        : null, h('div', null, h('div', { className: 'wp-tech-sub' }, 'Process notes'), detail.notes.length > 0
         ? h('ul', { className: 'wp-tech-list' }, detail.notes.map((note, index) => h('li', { key: index }, note)))
-        : h('div', { className: 'wp-tech-line' }, '无'))));
+        : h('div', { className: 'wp-tech-line' }, 'None'))));
 }
-/* ═══════════════════════ 二十、对话框与提示 ═══════════════════════ */
+/* ═══════════════════════ 20. Dialogs and notices ═══════════════════════ */
 function ArtifactDialog(props) {
     const React = ReactImpl;
     const [state, setState] = React.useState({
@@ -1450,12 +1451,12 @@ function ArtifactDialog(props) {
             .catch((caught) => {
             if (!alive)
                 return;
-            const message = caught instanceof Error ? caught.message : '读取失败';
+            const message = caught instanceof Error ? caught.message : 'Failed to load';
             setState({
                 loading: false,
                 text: '',
                 truncated: false,
-                error: message.includes('404') ? '文件内容预览需要重启一次 DSH 后才会生效；上面的文件清单已经完整。' : message,
+                error: message.includes('404') ? 'File content preview will work after restarting DSH once; the file list above is already complete.' : message,
             });
         });
         return () => {
@@ -1473,14 +1474,42 @@ function ArtifactDialog(props) {
             setCopied(false);
         }
     };
-    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal wp-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-artifact-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-artifact-title' }, '文件内容'), h('div', { className: 'wp-artifact-path' }, props.path), state.loading
-        ? h('div', { className: 'wp-artifact-loading' }, '正在读取文件…')
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal wp-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-artifact-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-artifact-title' }, 'File content'), h('div', { className: 'wp-artifact-path' }, props.path), state.loading
+        ? h('div', { className: 'wp-artifact-loading' }, 'Loading file…')
         : state.error
             ? h('div', { className: 'wp-error-text' }, state.error)
-            : h('pre', { className: 'wp-artifact-pre' }, state.text || '（文件是空的）'), state.truncated ? h('div', { className: 'wp-artifact-note' }, '文件较大，这里只显示前 64KB。') : null, h('div', { className: 'wp-modal-actions' }, state.loading || state.error ? null : h(Button, { variant: 'outline', icon: 'copy', onClick: copy }, copied ? '已复制' : '复制内容'), h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, '关闭'))));
+            : h('pre', { className: 'wp-artifact-pre' }, state.text || '(The file is empty)'), state.truncated ? h('div', { className: 'wp-artifact-note' }, 'The file is large; only the first 64KB is shown here.') : null, h('div', { className: 'wp-modal-actions' }, state.loading || state.error ? null : h(Button, { variant: 'outline', icon: 'copy', onClick: copy }, copied ? 'Copied' : 'Copy content'), h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, 'Close'))));
 }
 function HelpDialog(props) {
-    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, '先看最上面的大字。'), '它告诉你：完成了、正在做、卡住了，还是需要你回答。'), h('li', null, h('strong', null, '只点那个最大的按钮。'), '它会随状态变化：开始、暂停、继续、重试、复制问题或查看结果。'), h('li', null, h('strong', null, '「你只需要做」会写清楚要做什么。'), '不需要你做事时，会明确写「不需要」。'), h('li', null, h('strong', null, '其他都是辅助。'), '改额度、重新拆解、技术细节都收在「更多」里，正常不用看。'), h('li', null, h('strong', null, '想换界面风格？'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-help-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-help-title' }, props.t('helpTitle')), h('ol', { className: 'wp-help-list' }, h('li', null, h('strong', null, 'Start with the big text at the top.'), 'It tells you whether things are done, in progress, blocked, or waiting for your answer.'), h('li', null, h('strong', null, 'Just click the biggest button.'), 'It changes with state: Start, Pause, Resume, Retry, Copy question, or View results.'), h('li', null, h('strong', null, '"You only need to" spells out what to do.'), 'When nothing is needed from you, it clearly says "nothing".'), h('li', null, h('strong', null, 'Everything else is secondary.'), 'Budget changes, replanning, and technical details are tucked into "More" and normally need no attention.'), h('li', null, h('strong', null, 'Want a different look?'), props.t('appearanceHelp'))), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'primary', onClick: props.onClose, autoFocus: true }, props.t('helpClose')))));
+}
+function PromptDialog(props) {
+    const React = ReactImpl;
+    const [value, setValue] = React.useState(props.initialValue ?? '');
+    const [error, setError] = React.useState('');
+    const submit = () => {
+        const text = value.trim();
+        if (props.required !== false && !text) {
+            setError('This field is required.');
+            return;
+        }
+        setError('');
+        props.onSubmit(text);
+    };
+    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onCancel }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title' }, props.title), props.body ? h('p', { className: 'wp-modal-body' }, props.body) : null, h('input', {
+        type: 'text',
+        value,
+        autoFocus: true,
+        placeholder: props.placeholder ?? '',
+        style: { width: '100%', boxSizing: 'border-box', padding: '8px 10px', marginBottom: '8px' },
+        onChange: (event) => setValue(event.target.value),
+        onKeyDown: (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                submit();
+            }
+        },
+    }), error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null, h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onCancel }, 'Cancel'), h(Button, { variant: 'primary', onClick: submit }, props.submitLabel ?? 'OK'))));
 }
 function ConfirmDialog(props) {
     return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-confirm-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-confirm-title' }, props.t('cancelTitle')), h('p', { className: 'wp-modal-body' }, props.t('cancelBody')), h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onClose, autoFocus: true }, props.t('keep')), h(Button, { variant: 'danger', onClick: props.onConfirm }, props.t('confirmCancel')))));
@@ -1504,8 +1533,8 @@ function BudgetDialog(props) {
         : BUDGET_PRESETS;
     const invalid = !Number.isFinite(value) || value < minSafe;
     return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wp-budget-title', onClick: (event) => event.stopPropagation() }, h('h2', { className: 'wp-modal-title', id: 'wp-budget-title' }, props.t('budgetTitle')), h('p', { className: 'wp-modal-body' }, (props.usedTokens ?? 0) > 0
-        ? `当前已计费约 ${fmtTokens(props.usedTokens)} tokens；新额度需高于 ${fmtTokens(minSafe)} tokens。`
-        : props.t('budgetBody')), h('div', { className: 'wp-budget-presets' }, presets.map((preset) => h(Button, { key: preset, variant: value === preset ? 'primary' : 'outline', onClick: () => setValue(preset) }, `${preset / 10000} 万`))), h('label', { className: 'wp-budget-field' }, h('span', null, '自定义额度'), h('input', {
+        ? `Billed so far: about ${fmtTokens(props.usedTokens)} tokens; the new budget must be above ${fmtTokens(minSafe)} tokens.`
+        : props.t('budgetBody')), h('div', { className: 'wp-budget-presets' }, presets.map((preset) => h(Button, { key: preset, variant: value === preset ? 'primary' : 'outline', onClick: () => setValue(preset) }, `${preset / 1000}k`))), h('label', { className: 'wp-budget-field' }, h('span', null, 'Custom budget'), h('input', {
         type: 'number',
         inputMode: 'numeric',
         min: minSafe,
@@ -1514,8 +1543,8 @@ function BudgetDialog(props) {
         onChange: (event) => setValue(Number(event.target.value)),
         'aria-invalid': invalid ? 'true' : undefined,
     }), h('span', { className: 'wp-budget-unit' }, 'tokens')), invalid
-        ? h('div', { className: 'wp-field-error' }, (props.usedTokens ?? 0) > 0 ? `需大于已用安全下限（至少 ${minSafe} tokens）` : props.t('budgetMin'))
-        : null, h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onClose }, '先不改'), props.paused && props.onSaveAndResume
+        ? h('div', { className: 'wp-field-error' }, (props.usedTokens ?? 0) > 0 ? `Must exceed the safety floor for usage (at least ${minSafe} tokens)` : props.t('budgetMin'))
+        : null, h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onClose }, 'Keep it as is'), props.paused && props.onSaveAndResume
         ? h(Button, { variant: 'outline', disabled: invalid, onClick: () => props.onSave(Math.floor(value)) }, props.t('save'))
         : null, props.paused && props.onSaveAndResume
         ? h(Button, { variant: 'primary', disabled: invalid, onClick: () => props.onSaveAndResume?.(Math.floor(value)) }, props.t('saveAndResume'))
@@ -1564,6 +1593,7 @@ function EditPlanDialog(props) {
     const [advanced, setAdvanced] = React.useState('');
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState('');
+    const [promptRequest, setPromptRequest] = React.useState(null);
     const editable = ['draft', 'awaiting-confirm', 'awaiting-approval', 'paused', 'gate-pending'].includes(props.detail.state);
     const tabs = [
         { id: 'edit', label: props.t('editPlan') },
@@ -1760,13 +1790,12 @@ function EditPlanDialog(props) {
             setSaving(false);
         }
     };
-    const createFromTemplate = async (templateId) => {
-        const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('新计划要做什么？', '') : '';
-        if (!answer || !answer.trim())
+    const createFromTemplate = async (templateId, task) => {
+        if (!task.trim())
             return;
         setSaving(true);
         try {
-            await props.onCreateFromTemplate(answer.trim(), templateId);
+            await props.onCreateFromTemplate(task.trim(), templateId);
             props.onClose();
         }
         catch (caught) {
@@ -1776,13 +1805,12 @@ function EditPlanDialog(props) {
             setSaving(false);
         }
     };
-    const saveAsTemplate = async () => {
-        const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('模板名称', '') : '';
-        if (!answer || !answer.trim())
+    const saveAsTemplate = async (name) => {
+        if (!name.trim())
             return;
         setSaving(true);
         try {
-            await props.onSaveTemplate(answer.trim());
+            await props.onSaveTemplate(name.trim());
             props.onClose();
         }
         catch (caught) {
@@ -1827,7 +1855,7 @@ function EditPlanDialog(props) {
     })), error ? h('div', { className: 'wp-field-error', role: 'alert' }, error) : null, h('div', { className: 'wp-modal-actions' }, h(Button, { variant: 'outline', onClick: props.onClose }, props.t('close')), h(Button, { variant: 'primary', busy: saving || props.busy, disabled: saving || props.busy || !editable, onClick: () => { void handleSave(); } }, props.t('save'))));
     const templatesTab = h('div', { style: fieldStyle }, props.templates.length === 0
         ? h('div', null, 'No templates')
-        : props.templates.map((template) => h('div', { key: template.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '10px', marginBottom: '8px' } }, h('strong', null, template.name + ' (' + template.id + ')'), h('div', { style: { opacity: 0.75 } }, template.description), h('div', { style: { opacity: 0.65, marginBottom: '6px' } }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'), h(Button, { variant: 'outline', disabled: saving, onClick: () => { void createFromTemplate(template.id); } }, props.t('createFromTemplate')))), h('div', { style: fieldStyle }, h(Button, { variant: 'primary', disabled: saving, onClick: () => { void saveAsTemplate(); } }, props.t('saveAsTemplate'))));
+        : props.templates.map((template) => h('div', { key: template.id, style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', padding: '10px', marginBottom: '8px' } }, h('strong', null, template.name + ' (' + template.id + ')'), h('div', { style: { opacity: 0.75 } }, template.description), h('div', { style: { opacity: 0.65, marginBottom: '6px' } }, template.phaseCount + ' phases · ' + template.packageCount + ' packages'), h(Button, { variant: 'outline', disabled: saving, onClick: () => setPromptRequest({ kind: 'create', templateId: template.id, templateName: template.name }) }, props.t('createFromTemplate')))), h('div', { style: fieldStyle }, h(Button, { variant: 'primary', disabled: saving, onClick: () => setPromptRequest({ kind: 'save' }) }, props.t('saveAsTemplate'))));
     const changesTab = h('div', { style: fieldStyle }, props.detail.changeLog.length === 0
         ? h('div', null, 'No changes yet')
         : props.detail.changeLog.slice().reverse().map((entry, index) => h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } }, h('div', null, 'r' + entry.revision + ' · ' + entry.actor + ' · ' + entry.summary), Array.isArray(entry.changes) && entry.changes.length > 0
@@ -1836,15 +1864,35 @@ function EditPlanDialog(props) {
     const feedbackTab = h('div', { style: fieldStyle }, props.detail.parentPlanId ? h('div', null, 'Parent plan: ' + props.detail.parentPlanId) : null, props.detail.feedback.length === 0
         ? h('div', null, 'No iteration feedback yet')
         : props.detail.feedback.map((item, index) => h('div', { key: index, style: { borderBottom: '1px solid rgba(0,0,0,.08)', padding: '6px 0' } }, h('div', null, formatClock(item.at) + (item.source ? ' · ' + item.source : '')), h('div', null, item.text))));
-    return h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '860px', width: '92vw', maxHeight: '86vh', overflow: 'auto' } }, h('h2', { className: 'wp-modal-title' }, props.t('editPlan') + ' · ' + props.detail.planId), h('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' } }, tabs.map((item) => h(Button, { key: item.id, variant: tab === item.id ? 'primary' : 'outline', onClick: () => { setTab(item.id); setError(''); } }, item.label))), tab === 'edit'
+    const dialog = h('div', { className: 'wp-modal-backdrop', role: 'presentation', onClick: props.onClose }, h('div', { className: 'wp-modal', role: 'dialog', 'aria-modal': 'true', onClick: (event) => event.stopPropagation(), style: { maxWidth: '860px', width: '92vw', maxHeight: '86vh', overflow: 'auto' } }, h('h2', { className: 'wp-modal-title' }, props.t('editPlan') + ' · ' + props.detail.planId), h('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' } }, tabs.map((item) => h(Button, { key: item.id, variant: tab === item.id ? 'primary' : 'outline', onClick: () => { setTab(item.id); setError(''); } }, item.label))), tab === 'edit'
         ? editTab
         : tab === 'templates'
             ? templatesTab
             : tab === 'changes'
                 ? changesTab
                 : feedbackTab));
+    if (!promptRequest)
+        return dialog;
+    const request = promptRequest;
+    return h(React.Fragment, null, dialog, h(PromptDialog, {
+        title: request.kind === 'create' ? 'Create from template: ' + (request.templateName ?? '') : 'Save as template',
+        body: request.kind === 'create' ? 'What should the new plan do?' : 'Name this template:',
+        placeholder: request.kind === 'create' ? 'Describe the task' : 'Template name',
+        required: true,
+        submitLabel: request.kind === 'create' ? 'Create plan' : 'Save template',
+        onCancel: () => setPromptRequest(null),
+        onSubmit: (value) => {
+            setPromptRequest(null);
+            if (request.kind === 'create' && request.templateId) {
+                void createFromTemplate(request.templateId, value);
+            }
+            else if (request.kind === 'save') {
+                void saveAsTemplate(value);
+            }
+        },
+    }));
 }
-/* ═══════════════════════ 二十一、主容器 ═══════════════════════ */
+/* ═══════════════════════ 21. Main container ═══════════════════════ */
 function Dashboard(props) {
     const React = ReactImpl;
     const [appearance, switchAppearance] = useAppearance();
@@ -1854,6 +1902,7 @@ function Dashboard(props) {
     const [templates, setTemplates] = React.useState([]);
     const [editOpen, setEditOpen] = React.useState(false);
     const [editTab, setEditTab] = React.useState('edit');
+    const [promptRequest, setPromptRequest] = React.useState(null);
     const [selected, setSelected] = React.useState(null);
     const [detail, setDetail] = React.useState(null);
     const [listError, setListError] = React.useState(null);
@@ -1883,7 +1932,7 @@ function Dashboard(props) {
             showToast('ok', okText);
         }
         catch {
-            showToast('err', '复制失败，请手动选择文字。');
+            showToast('err', 'Copy failed; please select the text manually.');
         }
     }, [showToast]);
     const loadList = React.useCallback(async () => {
@@ -1976,7 +2025,7 @@ function Dashboard(props) {
         setDetail(null);
         setDetailError(null);
     };
-    const perform = async (action, value, autoResume) => {
+    const perform = async (action, value, autoResume, feedback) => {
         if (!detail)
             return;
         if (action === 'copy') {
@@ -1990,23 +2039,13 @@ function Dashboard(props) {
         setBusy(true);
         try {
             const baseUrl = controlUrl(detail.planId, action, value, autoResume);
-            let reason = '';
-            if (action === 'reject') {
-                const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('拒绝原因（可选）', '') : '';
-                if (answer === null)
-                    return;
-                reason = answer;
-            }
-            if (action === 'iterate') {
-                const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('迭代反馈（必填）', '') : '';
-                if (!answer || !answer.trim())
-                    return;
-                reason = answer.trim();
-            }
+            const reason = (feedback ?? '').trim();
+            if (action === 'iterate' && !reason)
+                return;
             const url = (action === 'reject' || action === 'iterate') && reason ? baseUrl + '&feedback=' + encodeURIComponent(reason) : baseUrl;
             const result = await requestJson(url, { method: 'POST' });
             const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : '';
-            const neutral = note.includes('无需') || note.includes('不能') || note.includes('不需要');
+            const neutral = note.includes('no need') || note.includes('cannot') || note.includes('does not need');
             showToast(neutral ? 'info' : 'ok', note || props.t('actionOk'));
             const newPlanId = isRecord(result) && typeof result.newPlanId === 'string' ? result.newPlanId : '';
             await loadList();
@@ -2027,11 +2066,36 @@ function Dashboard(props) {
             setBusy(false);
         }
     };
+    const requestAction = (action) => {
+        if (action === 'reject') {
+            setPromptRequest({
+                kind: 'reject',
+                title: 'Reject plan',
+                body: 'Optional: explain why. The model sees this feedback.',
+                placeholder: 'Reason (optional)',
+                required: false,
+                submitLabel: 'Reject',
+            });
+            return;
+        }
+        if (action === 'iterate') {
+            setPromptRequest({
+                kind: 'iterate',
+                title: 'Iterate on this plan',
+                body: 'What should change? This is required.',
+                placeholder: 'Iteration feedback',
+                required: true,
+                submitLabel: 'Start iteration',
+            });
+            return;
+        }
+        void perform(action);
+    };
     const cleanupStale = async () => {
         setBusy(true);
         try {
             const result = await requestJson(controlUrl('', 'cleanup_stale'), { method: 'POST' });
-            const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : '已清理离线停滞计划';
+            const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : 'Cleaned up offline stalled plans';
             showToast('ok', note);
             await loadList();
             if (selected)
@@ -2070,7 +2134,7 @@ function Dashboard(props) {
             const url = sessionId ? base + '&sessionId=' + encodeURIComponent(sessionId) : base;
             const result = await requestJson(url, { method: 'POST' });
             const note = isRecord(result) && typeof result.note === 'string' ? result.note.trim() : '';
-            showToast('ok', note || '已创建计划，等待你批准');
+            showToast('ok', note || 'Plan created; waiting for your approval');
             const planId = isRecord(result) && typeof result.planId === 'string' ? result.planId : '';
             await loadList();
             if (planId) {
@@ -2137,7 +2201,7 @@ function Dashboard(props) {
     const showResults = mobileView === 'results';
     const bottomPrimary = visibleDetail ? primaryActionOf(visibleDetail) : null;
     const bottomCancel = Boolean(visibleDetail && visibleDetail.state !== 'done' && visibleDetail.state !== 'cancelled');
-    const backLabel = showResults ? '返回详情' : showDetail ? props.t('back') : '返回对话';
+    const backLabel = showResults ? 'Back to details' : showDetail ? props.t('back') : 'Back to conversation';
     const onBack = () => {
         if (showResults)
             setMobileView('detail');
@@ -2169,11 +2233,14 @@ function Dashboard(props) {
         icon: 'list',
         className: 'wp-new-btn',
         disabled: busy,
-        onClick: () => {
-            const answer = typeof window !== 'undefined' && typeof window.prompt === 'function' ? window.prompt('新建工作计划：要做什么？', '') : '';
-            if (answer)
-                void createPlan(answer);
-        },
+        onClick: () => setPromptRequest({
+            kind: 'new',
+            title: 'New workplan',
+            body: 'What should the plan do?',
+            placeholder: 'Describe the task',
+            required: true,
+            submitLabel: 'Create plan',
+        }),
     }, h('span', { className: 'wp-btn-label' }, props.t('newPlan'))), h(Button, {
         variant: 'outline',
         icon: 'refresh',
@@ -2183,13 +2250,13 @@ function Dashboard(props) {
             if (selected)
                 void loadDetail(selected);
         },
-    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, '要发新任务？'), h('span', null, '回到对话最下面的输入框发送；这里只看进度和结果。')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, '回到对话') : null), suggestions.length > 0
+    }, h('span', { className: 'wp-btn-label' }, props.t('refresh'))))), h('div', { className: 'wp-home-hint' }, h('div', { className: 'wp-home-hint-text' }, h('strong', null, 'Want to send a new task?'), h('span', null, 'Go back to the input box at the bottom of the conversation to send it; this page only shows progress and results.')), props.onHome ? h(Button, { variant: 'outline', icon: 'back', className: 'wp-home-btn', onClick: props.onHome }, 'Back to conversation') : null), suggestions.length > 0
         ? h('div', { className: 'wp-callout tone-warn', role: 'status' }, h('div', { className: 'wp-callout-title' }, h(Icon, { name: 'alert', size: 16 }), props.t('suggestionTitle')), h('p', { className: 'wp-callout-text' }, suggestions[0]?.task ?? ''), h('div', { className: 'wp-callout-actions' }, h(Button, { variant: 'primary', disabled: busy, onClick: () => { const first = suggestions[0]; if (first) {
                 setSuggestions([]);
                 void createPlan(first.task);
             } } }, props.t('suggestionCreate')), h(Button, { variant: 'ghost', onClick: () => setSuggestions([]) }, props.t('suggestionDismiss'))))
         : null, listError && rows.length > 0
-        ? h('div', { className: 'wp-stale', role: 'alert' }, `${props.t('failedBody')}（${lastFetched ? `上次 ${formatClock(lastFetched)}` : '从未成功'}）`)
+        ? h('div', { className: 'wp-stale', role: 'alert' }, `${props.t('failedBody')} (${lastFetched ? `last ${formatClock(lastFetched)}` : 'never succeeded'})`)
         : null, h('div', { className: `wp-layout ${rows.length === 0 ? 'is-single' : ''}` }, h('aside', { className: `wp-list-pane ${showList ? 'is-mobile-visible' : ''} ${showDetail || showResults ? 'is-mobile-hidden' : ''}` }, loading && rows.length === 0
         ? h(LoadingSkeleton)
         : rows.length === 0
@@ -2205,18 +2272,18 @@ function Dashboard(props) {
                 : !visibleDetail
                     ? h('div', { className: 'wp-empty-slim' }, props.t('noDetail'))
                     : showResults
-                        ? h('div', { className: 'wp-result-screen' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, '查看结果'), h('span', { className: 'wp-section-sub' }, '全部结果都在这里，点文件可看正文')), h(ResultsSection, {
+                        ? h('div', { className: 'wp-result-screen' }, h('div', { className: 'wp-section-head' }, h('h2', { className: 'wp-section-title' }, 'View results'), h('span', { className: 'wp-section-sub' }, 'All results are here; click a file to read its content')), h(ResultsSection, {
                             detail: visibleDetail,
                             t: props.t,
-                            onCopy: (text) => { void copyText(text, '路径已复制'); },
+                            onCopy: (text) => { void copyText(text, 'Path copied'); },
                             onOpenArtifact: (path) => setArtifactPath(path),
                             onBack: () => setMobileView('detail'),
-                            backLabel: '返回详情',
+                            backLabel: 'Back to details',
                         }))
                         : h('div', null, h(HeroCard, {
                             detail: visibleDetail,
                             t: props.t,
-                            onAction: (action) => { void perform(action); },
+                            onAction: requestAction,
                             onCancel: () => setConfirming(true),
                             onReplan: () => setReplanning(true),
                             onBudget: () => setBudgetOpen(true),
@@ -2229,12 +2296,12 @@ function Dashboard(props) {
                             ? h(ResultsSection, {
                                 detail: visibleDetail,
                                 t: props.t,
-                                onCopy: (text) => { void copyText(text, '路径已复制'); },
+                                onCopy: (text) => { void copyText(text, 'Path copied'); },
                                 onOpenArtifact: (path) => setArtifactPath(path),
                                 onBack: () => setMobileView('results'),
-                                backLabel: '查看完整结果',
+                                backLabel: 'View all results',
                             })
-                            : null, detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, h(StepsSection, { detail: visibleDetail, t: props.t }), h(UsageDetails, { detail: visibleDetail, t: props.t, onBudget: () => setBudgetOpen(true) }), h(ActivityDetails, { detail: visibleDetail, t: props.t }), h(TechDetails, { detail: visibleDetail, t: props.t }), h('div', { className: 'wp-footer' }, `${props.t('refreshHint')} · ${lastFetched ? `最后更新 ${formatClock(lastFetched)}` : ''}`)))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
+                            : null, detailError ? h('div', { className: 'wp-stale', role: 'alert' }, props.t('loadFailed')) : null, h(StepsSection, { detail: visibleDetail, t: props.t }), h(UsageDetails, { detail: visibleDetail, t: props.t, onBudget: () => setBudgetOpen(true) }), h(ActivityDetails, { detail: visibleDetail, t: props.t }), h(TechDetails, { detail: visibleDetail, t: props.t }), h('div', { className: 'wp-footer' }, `${props.t('refreshHint')} · ${lastFetched ? `Last updated ${formatClock(lastFetched)}` : ''}`)))), visibleDetail && showDetail && (bottomPrimary || bottomCancel)
         ? h('div', { className: 'wp-bottom-bar' }, bottomPrimary
             ? h(Button, {
                 variant: 'primary',
@@ -2273,11 +2340,30 @@ function Dashboard(props) {
             onCreateFromTemplate: (task, templateId) => createPlan(task, templateId),
             onSaveTemplate: (name) => savePlanTemplate(name),
         })
+        : null, promptRequest
+        ? h(PromptDialog, {
+            title: promptRequest.title,
+            body: promptRequest.body,
+            ...(promptRequest.placeholder ? { placeholder: promptRequest.placeholder } : {}),
+            required: promptRequest.required !== false,
+            ...(promptRequest.submitLabel ? { submitLabel: promptRequest.submitLabel } : {}),
+            onCancel: () => setPromptRequest(null),
+            onSubmit: (value) => {
+                const kind = promptRequest.kind;
+                setPromptRequest(null);
+                if (kind === 'new')
+                    void createPlan(value);
+                else if (kind === 'reject')
+                    void perform('reject', undefined, undefined, value);
+                else if (kind === 'iterate')
+                    void perform('iterate', undefined, undefined, value);
+            },
+        })
         : null, h(Toast, { toast }));
 }
-/* ═══════════════════════ 二十二、样式（默认暖色可爱；素雅可一键切） ═══════════════════════ */
+/* ═══════════════════════ 22. Styles (warm cute by default; plain is one click away) ═══════════════════════ */
 const STYLE_TEXT = `
-/* ── 暖色可爱（默认）：奶油底、蜜桃卡片、珊瑚主色 ── */
+/* ── Warm & cute (default): cream background, peach cards, coral accent ── */
 .wp-root {
   --wp-bg: #fff6ec; --wp-surface: #fffdf9; --wp-surface-2: #fff1e3;
   --wp-text: #4a3327; --wp-text-2: #6f5546; --wp-text-3: #96796a;
@@ -2305,7 +2391,7 @@ const STYLE_TEXT = `
   --wp-font: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --wp-code: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-/* ── 素雅：冷静中性，给喜欢干净的用户 ── */
+/* ── Plain: calm and neutral, for users who like a clean look ── */
 .wp-root[data-wp-theme="plain"] {
   --wp-bg: #f6f7f9; --wp-surface: #ffffff; --wp-surface-2: #f1f4f8;
   --wp-text: #17212b; --wp-text-2: #4f5f70; --wp-text-3: #64748b;
@@ -2331,7 +2417,7 @@ const STYLE_TEXT = `
   color-scheme: light;
   --wp-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
 }
-/* ── 深色：暖色可爱 ── */
+/* ── Dark: warm & cute ── */
 body[data-ds-dark-theme] .wp-root {
   --wp-bg: #1d1410; --wp-surface: #2a1e18; --wp-surface-2: #35251d;
   --wp-text: #fdf0e6; --wp-text-2: #d9bda9; --wp-text-3: #b59a87;
@@ -2402,13 +2488,13 @@ body[data-ds-dark-theme] .wp-root[data-wp-theme="plain"] {
 .wp-btn-danger-ghost { color: var(--wp-bad); border-color: var(--wp-bad); }
 .wp-btn-danger-ghost:hover { background: var(--wp-bad-weak); }
 .wp-btn-ghost { color: var(--wp-text-2); }
-/* 首屏大按钮 */
+/* Hero big button */
 .wp-primary-zone { margin-top: 18px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .wp-primary-big { width: 100%; min-height: 58px; font-size: 18px; font-weight: 800; letter-spacing: .02em; }
 .wp-primary-big-label { display: inline-block; }
 .wp-primary-note { font-size: 14px; color: var(--wp-text-2); background: var(--wp-surface-2); border-radius: 14px; padding: 12px 14px; }
 .wp-action-help { font-size: 12px; color: var(--wp-text-3); }
-/* 更多 */
+/* More */
 .wp-more { margin-top: 14px; border: 1px dashed var(--wp-border-strong); border-radius: 16px; background: var(--wp-surface); overflow: hidden; }
 .wp-more-summary { display: flex; align-items: center; gap: 7px; padding: 11px 14px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 650; color: var(--wp-text-2); }
 .wp-more-summary::-webkit-details-marker { display: none; }
@@ -2416,7 +2502,7 @@ body[data-ds-dark-theme] .wp-root[data-wp-theme="plain"] {
 .wp-more-body { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 14px 14px; border-top: 1px dashed var(--wp-border); padding-top: 12px; }
 .wp-more-btn { flex: 1 1 150px; }
 .wp-more-danger { flex: 1 1 100%; }
-/* 外观开关 */
+/* Appearance toggle */
 .wp-appearance { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0; border: 1px solid var(--wp-border-strong); border-radius: 999px; background: var(--wp-surface); color: var(--wp-text); cursor: pointer; box-shadow: 0 2px 0 var(--wp-border); transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }
 .wp-appearance:hover { border-color: var(--wp-accent); transform: translateY(-1px); }
 .wp-appearance-track { position: relative; display: inline-flex; align-items: center; width: 118px; height: 34px; padding: 3px; border-radius: 999px; background: var(--wp-surface-2); box-shadow: inset 0 1px 3px rgba(140, 90, 60, .14); }
@@ -2458,7 +2544,7 @@ body[data-ds-dark-theme] .wp-root[data-wp-theme="plain"] {
 .wp-stale-clean-btn:hover { background: var(--wp-accent-weak); color: var(--wp-text); border-color: var(--wp-accent); }
 .wp-list-empty { padding: 14px 4px; color: var(--wp-text-3); font-size: 13px; }
 .wp-detail-pane { min-width: 0; }
-/* 首屏大卡片 */
+/* Hero card */
 .wp-hero { position: relative; overflow: hidden; border: 1.5px solid var(--wp-border); border-left: 6px solid var(--wp-accent); border-radius: 26px; padding: 22px 24px 18px; background-color: var(--wp-surface); background-image: var(--wp-sheen); box-shadow: var(--wp-shadow); }
 .wp-hero.tone-ok { border-left-color: var(--wp-ok); }
 .wp-hero.tone-busy, .wp-hero.tone-warn { border-left-color: var(--wp-busy); }
@@ -2764,7 +2850,7 @@ function SidebarIcon() {
     const cute = appearance === APPEARANCE_CUTE;
     return h('span', { className: `wp-sidebar-icon ${cute ? 'is-cute' : 'is-plain'}`, 'aria-hidden': 'true' }, h(Icon, { name: cute ? 'heart' : 'list', size: 18 }));
 }
-/* ═══════════════════════ 二十三、注册 ═══════════════════════ */
+/* ═══════════════════════ 23. Registration ═══════════════════════ */
 function makeTranslator(ctx) {
     const bound = ctx.locale.bind?.(NAMESPACE);
     return (key) => {
@@ -2774,7 +2860,7 @@ function makeTranslator(ctx) {
                 return value;
         }
         catch {
-            // 用内置兜底
+            // Use the built-in fallback
         }
         return LOCALE.zh[key] ?? key;
     };
@@ -2793,7 +2879,7 @@ window.__ModuleLoader__?.load({
             }
             render() {
                 if (this.state.failed) {
-                    return h('div', { className: 'wp-empty' }, h('h2', { className: 'wp-empty-title' }, '这个页面出错了'), h('p', { className: 'wp-empty-body' }, '刷新一下试试。'));
+                    return h('div', { className: 'wp-empty' }, h('h2', { className: 'wp-empty-title' }, 'This page hit an error'), h('p', { className: 'wp-empty-body' }, 'Try refreshing the page.'));
                 }
                 return this.props.children ?? null;
             }
@@ -2886,7 +2972,7 @@ window.__ModuleLoader__?.load({
                         ctx.layout?.selectPanel?.('conversation');
                     }
                     catch {
-                        // 宿主没有 layout 服务时静默降级；顶部返回仍可回计划列表
+                        // Silently degrade when the host has no layout service; the top back button still returns to the plan list
                     }
                 };
                 const Guarded = (props) => ReactImpl.createElement(ErrorBoundary, null, ReactImpl.createElement(Dashboard, { ...props, t: translate, onHome }));
@@ -2896,3 +2982,5 @@ window.__ModuleLoader__?.load({
         };
     },
 });
+
+})();

@@ -2,89 +2,89 @@
 
 ## 11.5.0 — 2026-12-13
 
-### 六大底层机制通用加固重写（彻底根治假完成、崩溃放行与双份叠装损坏）
+### General hardening rewrite of six underlying mechanisms (eliminates false completion, crash pass-through, and double-assembly corruption)
 
-1. **全链路 429 / 网络波动「原地热唤醒收尾」（`scheduler.ts`）**：
-   - 普通叶节点（`runLeaf`）与归并补齐通道（`runMergeRepairPass`）遇到 `429` 或瞬时波动中断且子会话可续跑时，AIMD 降速退避后直接通过 `continueChild`（DSH `subagents.sendMessage`）**唤醒同一个子会话**复用 KV Cache 完成自检与交卷，既省 Token 又让 DSH 官方状态从 `⊖` 转为绿勾 `✓`。
-   - 彻底封堵 `runMergeRepairPass` 无视子代理崩溃直接看盘判 `done` 的漏洞：遇到 `fatal`、未恢复异常或非 `completed` 收尾一律判为失败。
-2. **DAG 终端车道装配 ＋ HTML 章节重叠去重护栏 ＋ 损坏自检（`assemble.ts` / `scheduler.ts`）**：
-   - 自动识别包内已被下游车道消费（`dependsOn` / `inputs`）的中间切片，归并时**只装配终端车道**；同时对 HTML 片段注入进行 `<h1>–<h3>` 标题与正文重叠检测（`>= 60%` 跳过），彻底消除双份重复内容。
-   - 新增 0-Token `detectDeliverableCorruption`，直接拦截多 `<html>` 外壳、多组重复主标题 HTML 与损坏 JSON。
-3. **跨车道语义事实精化包容 ＋ 冲突可修补（`merge.ts` / `scheduler.ts`）**：
-   - 支持跨车道词元前缀/子串精化等价（如 `"002555"` $\subset$ `"002555 三七互娱"`、`"2026-12-11"` $\subset$ `"2026-12-11 收盘"`），避免误报 `M4` 死锁；真实数值/日期/实体冲突则送入归并修补通道仲裁统一后进入终审。
-4. **严格单调自动对账契约（`service.ts` / `types.ts`）**：
-   - 区分主对话真实写/改文件与仅 `present` 展示：曾出现 `blocked` / `verify=false` 的计划，仅当主对话在失败后**真正覆写并产出健康无损文件**才允许自动结项，并同步刷新节点 `verify.passed` 与 `report.status`，彻底消灭状态精神分裂。
-5. **车道改名防重名同步验收路径（`plan.ts`）**：
-   - `materializeLanes` 对自动补名或 `dedupeLaneDeliverable` 改名后的车道，同步把对应 `acceptance[].check.path` 切换到真实新路径。
-6. **版本统一升级至 `11.5.0`**（保留现有浏览器看板界面不动）。
+1. **Full-chain 429 / network-flap "in-place hot-resume wrap-up" (`scheduler.ts`)**:
+   - When a regular leaf node (`runLeaf`) or the merge repair channel (`runMergeRepairPass`) hits `429` or a transient interruption and the child session is still resumable, it backs off with AIMD and then directly **wakes the same child session** via `continueChild` (DSH `subagents.sendMessage`) to reuse KV Cache, complete self-check, and submit. This saves tokens and moves the official DSH status from `⊖` to a green check `✓`.
+   - Fully closes the loophole where `runMergeRepairPass` ignored a crashed subagent and judged `done` from disk alone: a `fatal`, an unrecovered exception, or any non-`completed` finish is always treated as a failure.
+2. **DAG terminal-lane assembly + HTML section-overlap dedup guard + corruption self-check (`assemble.ts` / `scheduler.ts`)**:
+   - Automatically detects intermediate slices already consumed by downstream lanes (`dependsOn` / `inputs`) within a package, so merge **assembles only terminal lanes**; meanwhile, HTML fragment injection performs `<h1>–<h3>` heading and body overlap detection (skip at `>= 60%`), completely eliminating duplicated content.
+   - Adds a 0-Token `detectDeliverableCorruption` that directly intercepts multiple `<html>` wrappers, multiple duplicate main-heading HTML blocks, and broken JSON.
+3. **Cross-lane semantic fact refinement containment + repairable conflicts (`merge.ts` / `scheduler.ts`)**:
+   - Supports cross-lane token prefix/substring refinement equivalence (e.g., `"002555"` $\subset$ `"002555 37 Interactive Entertainment"`, `"2026-12-11"` $\subset$ `"2026-12-11 close"`), avoiding false `M4` deadlocks; genuine numeric/date/entity conflicts are routed to the merge repair channel for arbitration and unification before final review.
+4. **Strict monotonic auto-reconciliation contract (`service.ts` / `types.ts`)**:
+   - Distinguishes real file writes/edits in the main chat from `present`-only display: a plan that was once `blocked` / `verify=false` may only be auto-closed when, after the failure, the main chat **actually overwrites and produces a healthy, undamaged file**; node `verify.passed` and `report.status` are refreshed in sync, completely eliminating split-brain state.
+5. **Lane rename keeps acceptance paths in sync (`plan.ts`)**:
+   - For lanes renamed by `materializeLanes` via automatic naming or `dedupeLaneDeliverable`, the matching `acceptance[].check.path` is switched to the real new path as well.
+6. **Unified version bump to `11.5.0`** (the existing browser dashboard UI is left untouched).
 
 ## 11.4.0 — 2026-12-13
 
-### 五大通用革新重写（彻底根治终稿遗漏、抢跑串联与旧文件串味）
+### Five general innovation rewrites (eliminates final-output omissions, out-of-order fan-in, and stale-file contamination)
 
-1. **数据流自动拓扑编译器（`plan.ts` / `planner.ts`）**：
-   - 自动解析工作包与车道之间的读写（RAW）路径依赖，补齐 `dependsOn` 与 `dependsOnLanes`，把孤立上游成果自动连线给最终汇节点；彻底根治大模型漏填 `dependsOn` 导致的终稿节点抢跑。
-   - 自动汇总并行车道 `covers` 回父工作包，消除无意义纯文本空检查堆到终稿包上。
-2. **物理隔离沙盒 ＋ DSH 原生 `tools.guard` 单调防偷看门禁（`plan.ts` / `service.ts` / `host.ts` / `verify.ts`）**：
-   - 当用户要求“完全从零开始 / 不参考历史旧文件”时，自动开启 `freshStart` 隔离模式：中间过程产物原子迁入 `.workplan-runs/<planId>/`，保留最终对外交付物在原期望路径与用户显式点名的输入文件。
-   - 通过 DSH `0.3.0-rc.1` `ctx.tools.guard` 注册单调门禁拦截子代理偷读、遍历或 shell 扫描历史旧文件；核验器同步校验目标交付物新鲜修改时间（`mtimeMs`）。
-3. **全链路新鲜成果指纹账本（`manifest.ts` / `types.ts` / `scheduler.ts` / `service.ts`）**：
-   - 节点完工时 0 Token 从磁盘产物提取结构化 `ArtifactManifest`（覆盖 HTML 章节与指标、JSON 顶层键/条数/日期、CSV 数据行、Markdown 章节、代码导出符号与导入依赖等，100% 领域无关）。
-   - 自动将本轮上游新鲜成果清单精准注入下游子任务简报与最终审稿器，避免盲找、误读或遗漏。
-4. **分层整篇抽样 ＋ 跨产物信息守恒终审 ＋ 原地热补齐（`manifest.ts` / `judge.ts` / `scheduler.ts`）**：
-   - 废除“只读头尾 1,650 字”的盲区截取：通过归一化模板去重与信息熵加权按整篇结构分层抽取（6,000 字预算），确保长文档中后段、代码模块与最新日期事件全部可见。
-   - 最终交付汇节点强制经跨产物信息守恒审稿器核对防遗漏与数值/契约一致性，至多 2 轮复用 KV Cache 原地热返修补齐。
-5. **验收防误杀与 0-Token 智能合并完善（`verify.ts` / `assemble.ts` / `scheduler.ts`）**：
-   - 自动用磁盘实测字节数修正子代理手填偏差，取消误杀；`writeAssembled` 在需要 `sources` / `as_of` 时自动确定性补全元数据；修复 `runMergeRepairPass` 成功提示残留失败前缀的问题。
+1. **Automatic dataflow topology compiler (`plan.ts` / `planner.ts`)**:
+   - Automatically parses read/write (RAW) path dependencies between work packages and lanes, fills in `dependsOn` and `dependsOnLanes`, and wires isolated upstream results to the final aggregation node; eliminates final-node preemption caused by the LLM omitting `dependsOn`.
+   - Automatically rolls up parallel lanes' `covers` to the parent work package, removing meaningless empty plain-text checks piled onto the final package.
+2. **Physically isolated sandbox + DSH native `tools.guard` monotonic anti-peeking gate (`plan.ts` / `service.ts` / `host.ts` / `verify.ts`)**:
+   - When the user asks to "start completely from scratch / do not reference old historical files", `freshStart` isolation mode is enabled automatically: intermediate artifacts are atomically moved into `.workplan-runs/<planId>/`, while final external deliverables stay at their originally expected paths along with input files the user explicitly named.
+   - A monotonic gate registered via DSH `0.3.0-rc.1` `ctx.tools.guard` intercepts subagents' attempts to peek at, traverse, or shell-scan old historical files; the verifier also checks the fresh modification time (`mtimeMs`) of target deliverables.
+3. **Full-chain fresh-artifact fingerprint ledger (`manifest.ts` / `types.ts` / `scheduler.ts` / `service.ts`)**:
+   - When a node finishes, a structured `ArtifactManifest` is extracted from disk artifacts at 0 Token (covering HTML sections and metrics, JSON top-level keys/counts/dates, CSV data rows, Markdown sections, code export symbols and import dependencies, etc., 100% domain-agnostic).
+   - The fresh upstream artifact list for the current round is precisely injected into downstream subtask briefs and the final judge, avoiding blind searches, misreads, or omissions.
+4. **Layered whole-document sampling + cross-artifact information-conservation final review + in-place hot repair (`manifest.ts` / `judge.ts` / `scheduler.ts`)**:
+   - Replaces the blind "read only first/last 1,650 characters" truncation: layered extraction across the whole structure via normalized-template dedup and information-entropy weighting (6,000-character budget) ensures the middle/late parts of long documents, code modules, and the newest date events are all visible.
+   - The final delivery aggregation node must pass a cross-artifact information-conservation judge that checks for omissions and numeric/contract consistency, with at most 2 rounds of in-place hot repair reusing KV Cache.
+5. **Acceptance anti-false-rejection and 0-Token smart merge refinement (`verify.ts` / `assemble.ts` / `scheduler.ts`)**:
+   - Automatically corrects subagent-reported byte-count deviations using actual disk bytes, removing false rejections; `writeAssembled` deterministically fills in metadata when `sources` / `as_of` are required; fixes the leftover failure prefix in `runMergeRepairPass` success notices.
 
 ## 11.3.0 — 2026-12-13
 
-### 七大革新重构（全面根治真实执行缺陷与僵尸状态）
+### Seven innovation refactors (eliminates real execution defects and zombie states)
 
-1. **DSH `0.3.0-rc.1` 原生生命周期闭环对账（`service.ts` / `host.ts` / `host-types.ts`）**：
-   - 订阅 `tools/result`（识别主代理 `present` 及文件写入交付）、`agent/turn-stopping`（回合收尾自动与硬盘产物及验收核对结项）、`agent/disposed`（会话退出即时释放后台执行态）。
-   - 加载与列表查询自动修正无活跃执行器的幽灵 `running` 状态，接口实时附带 `sessionOnline` / `runningLive` / `reconciledByHost`。
-   - 新增 `archive` 与 `cleanup_stale` 动作，离线计划也可随时归档清理。
-2. **睁眼实证审稿器（`judge.ts`）**：
-   - 评审前安全读取 `deliverable` 与 `artifacts` 文件，针对 HTML / JSON / CSV / Markdown 提取高密度结构化骨架与首尾摘录（总量控在 4,500 字内），彻底根治“看不见成品内容导致误判”及后续连锁返修废损。
-3. **通用跨格式 0-Token 装订机 & 归并返修缺口真清除（`assemble.ts` / `scheduler.ts`）**：
-   - 当目标为 `.json` 而车道产出 `.csv`/`.tsv`/`.md` 时，内置 RFC-4180 级表格解析与结构化转码器确定性生成合法 `.json`，零 Token 消耗。
-   - 修复 `runMergeRepairPass` 未将 `assembled.gaps` 纳入可清除列表的致命死锁，并增加 `.json` 终稿语法直检。
-4. **单调增量水位记账 + 双轨弹性预算 + 0-Token 归并永久免检（`executor.ts` / `ledger.ts` / `plan.ts` / `scheduler.ts`）**：
-   - 子会话热续跑 `continueChild` 通过 `billedWatermarkByChild` 严格仅扣新增增量，彻底消除 Token 重复累加。
-   - `cacheReadTokens` 计费权重调整为 `0.02x`；计划预算按真实可执行节点规模自适应伸缩；`merge` 节点预估为 `0` 且在调度时永不被预算或 `maxRequests` 截停。
-5. **起飞前同步安检 + 重拆记忆传承 + 工作区防闲逛罗盘（`service.ts` / `evidence.ts`）**：
-   - `control(action="budget")` 校验安全下限并支持 `autoResume`；`control(action="resume")` 同步预检预算并返回准确建议额度；`control(action="replan")` 完整继承已确认口径，绝不二次弹窗重问。
-   - 共享上下文与子任务简报注入轻量目录侦察与防闲逛纪律，抑制轻量/免费模型无效绕圈。
-6. **全链路统一真实进度（`plan.ts` / `store.ts` / `service.ts` / `scheduler.ts` / `client.ts`）**：
-   - 新增 `actionableNodes` 与 `planProgress` 统一口径（小任务 + 归并节点），消除“3/3（100%）却显示已暂停”。
-7. **网页看板精准增强（`client.ts`）**：
-   - 保留原有暖色可爱风与素雅双主题，新增「进行中」与「已停滞 / 历史未完成」离线折叠分组、组内「一键清理」、离线卡「归档收走」主按钮、对账结项提示及预算「调高额度并继续」一键操作。
+1. **DSH `0.3.0-rc.1` native lifecycle closed-loop reconciliation (`service.ts` / `host.ts` / `host-types.ts`)**:
+   - Subscribes to `tools/result` (recognizing the main agent's `present` and file-write deliveries), `agent/turn-stopping` (auto-reconciling completion against disk artifacts and acceptance checks at turn end), and `agent/disposed` (immediately releasing background execution state when a session exits).
+   - On load and list queries, ghost `running` states with no active executor are corrected automatically; API responses include `sessionOnline` / `runningLive` / `reconciledByHost` in real time.
+   - Adds `archive` and `cleanup_stale` actions, so offline plans can also be archived and cleaned up at any time.
+2. **Evidence-based judge with its eyes open (`judge.ts`)**:
+   - Before judging, safely reads `deliverable` and `artifacts` files and extracts high-density structured skeletons and head/tail excerpts for HTML / JSON / CSV / Markdown (total capped at 4,500 characters), eliminating "misjudgment because the finished content cannot be seen" and the resulting chain of wasted rework.
+3. **General cross-format 0-Token assembler & true clearing of merge-repair gaps (`assemble.ts` / `scheduler.ts`)**:
+   - When the target is `.json` but a lane produces `.csv`/`.tsv`/`.md`, a built-in RFC-4180-grade table parser and structured transcoder deterministically generates valid `.json` at zero Token cost.
+   - Fixes the fatal deadlock where `runMergeRepairPass` did not include `assembled.gaps` in the clearable list, and adds a direct `.json` final-output syntax check.
+4. **Monotonic incremental watermark metering + dual-track elastic budget + permanent 0-Token merge exemption (`executor.ts` / `ledger.ts` / `plan.ts` / `scheduler.ts`)**:
+   - Hot continuation of a child session via `continueChild` uses `billedWatermarkByChild` to charge strictly only the new delta, completely eliminating double-counted tokens.
+   - `cacheReadTokens` billing weight is adjusted to `0.02x`; plan budgets scale adaptively with the real executable node count; `merge` nodes are estimated at `0` and are never stopped by budget or `maxRequests` during scheduling.
+5. **Synchronous pre-flight safety checks + replan memory inheritance + anti-wander workspace compass (`service.ts` / `evidence.ts`)**:
+   - `control(action="budget")` validates the safety floor and supports `autoResume`; `control(action="resume")` synchronously pre-checks budget and returns an accurate suggested amount; `control(action="replan")` fully inherits confirmed specifications, never showing a second pop-up asking again.
+   - Shared context and subtask briefs are injected with lightweight directory reconnaissance and anti-wander discipline, suppressing pointless loops by lightweight/free models.
+6. **Unified real progress across the whole chain (`plan.ts` / `store.ts` / `service.ts` / `scheduler.ts` / `client.ts`)**:
+   - Adds `actionableNodes` and `planProgress` with unified semantics (small tasks + merge nodes), eliminating "3/3 (100%) yet displayed as paused".
+7. **Precision enhancements to the web dashboard (`client.ts`)**:
+   - Preserves the original warm cute style and the understated dual themes; adds collapsed offline groups for "In Progress" and "Stalled / Historically Incomplete", a one-click "Clean Up" per group, a primary "Archive" button on offline cards, reconciliation completion notices, and a one-click "Raise Budget and Continue" action.
 
 ## 11.2.0 — 2026-12-13
 
-### 六大核心创新重写
+### Six core innovation rewrites
 
-1. **下属主动报到交卷 + 当场原地热返修（`dsh_workplan_report`）**：
-   - 子任务完成后主动调用 `dsh_workplan_report(action="done", ...)` 向插件正式报到；
-   - 插件在工具内当场执行机器核验，发现缺口直接原地退回，利用热上下文（KV Cache 命中）当场补齐再交卷，避免冷启动重跑，大幅省 token。
-   - 保留 `dsh_workplan_subtask` 兼容别名（在支持工具裁剪的宿主中自动对子代理隐藏）。
-2. **动态工具面瘦身（`restrictChildTools`）**：
-   - 在 `agent/created` 与执行前通过 DSH 原生 `tools.restrict` 剥离 5 个主计划工具与 `send_message` / `wait_agent` / `subagent` / `workflow` / `goal` / `schedule` 等 30+ 无关工具；
-   - 只读节点额外剥离 `write` / `edit` / `apply_patch`，单步减少约 70% 工具定义 token。
-3. **零空转同步等待 + 成品总账单一次交付（`dsh_workplan_run`）**：
-   - 主代理调用 `dsh_workplan_run(mode="wait")` 时，若先弹出问答卡，答完并在同一次工具调用内跑完全部节点再一次性返回结构化成品总账单（`deliverables` + 真实用量）；
-   - 并发 `wait` 请求复用在途执行 Promise，彻底杜绝主代理循环空转与收尾限流断尾。
-4. **自适应细化拆解与并行车道自愈（`planner.ts` / `plan.ts`）**：
-   - 静态 `PLANNER_PROMPT` 置顶以命中 KV Cache；
-   - 车道缺失 `deliverable` 或 `acceptance` 时自动推导补全，不再静默丢弃并行车道；修复超过 8 条车道时全盘丢弃的缺陷；自动清理无车道时的幽灵步骤。
-5. **语义级精准定档 + AIMD 拥堵控制器（`effort.ts` / `scheduler.ts`）**：
-   - 废除易误伤“交易日/股票分析”的关键词正则，只对真正不可逆破坏/核心改动抬升风险下限；
-   - 将 `429` 限流/网络故障与内容质量缺口彻底分离：遇限流乘性降并发 + 指数退避，绝不误扣质量返修次数、绝不误升推理档。
-6. **全链路真实 Token 账本与严格 TypeScript 架构（`executor.ts` / `ledger.ts` / `store.ts`）**：
-   - 直接从 DSH 子会话事件流提取真实四口袋 token 与步数；`cacheReadTokens` 按 `0.1x` 计入计费预算；
-   - 双兼容 DSH `0.2.3-alpha.4` 扁平 `startActivation` 与新版嵌套入参；无 `as never` 强制类型逃逸；原子写入带单调序号防并发竞态。
+1. **Subordinates proactively report in + on-the-spot in-place hot rework (`dsh_workplan_report`)**:
+   - After finishing a subtask, the subordinate proactively calls `dsh_workplan_report(action="done", ...)` to formally report to the plugin.
+   - The plugin runs machine verification on the spot inside the tool; if a gap is found, the work is sent back in place, using the hot context (KV Cache hits) to fill it in and resubmit, avoiding cold-start reruns and saving substantial tokens.
+   - Retains the `dsh_workplan_subtask` compatibility alias (automatically hidden from subagents on hosts that support tool trimming).
+2. **Dynamic tool-surface slimming (`restrictChildTools`)**:
+   - Via DSH native `tools.restrict` at `agent/created` and before execution, strips the 5 main plan tools plus 30+ unrelated tools such as `send_message` / `wait_agent` / `subagent` / `workflow` / `goal` / `schedule`.
+   - Read-only nodes additionally have `write` / `edit` / `apply_patch` stripped, cutting tool-definition tokens by about 70% per step.
+3. **Zero-idle synchronous waiting + one-shot delivery of the full artifacts bill (`dsh_workplan_run`)**:
+   - When the main agent calls `dsh_workplan_run(mode="wait")` and a question card appears first, then after it is answered, all nodes run to completion within the same tool call before a structured full artifacts bill (`deliverables` + real usage) is returned in one shot.
+   - Concurrent `wait` requests reuse the in-flight execution Promise, completely eliminating main-agent busy-wait loops and end-of-run rate-limit truncation.
+4. **Adaptive refined decomposition and parallel-lane self-healing (`planner.ts` / `plan.ts`)**:
+   - Static `PLANNER_PROMPT` is placed at the top to hit KV Cache.
+   - When a lane lacks `deliverable` or `acceptance`, these are derived and filled in automatically instead of silently dropping parallel lanes; fixes the bug that discarded everything when there were more than 8 lanes; automatically removes ghost steps when no lanes exist.
+5. **Semantic-precision effort grading + AIMD congestion controller (`effort.ts` / `scheduler.ts`)**:
+   - Retires the keyword regex that easily misfired on "trading day / stock analysis", raising the risk floor only for genuinely irreversible destruction/core changes.
+   - Completely separates `429` rate limiting/network failures from content-quality gaps: on rate limiting, concurrency is reduced multiplicatively with exponential backoff, never wrongly charging quality rework counts or wrongly raising the reasoning effort tier.
+6. **Full-chain real token ledger and strict TypeScript architecture (`executor.ts` / `ledger.ts` / `store.ts`)**:
+   - Extracts real four-bucket tokens and step counts directly from the DSH child session event stream; `cacheReadTokens` is counted toward the billing budget at `0.1x`.
+   - Dual-compatible with DSH `0.2.3-alpha.4` flat `startActivation` and the newer nested arguments; no `as never` forced type escapes; atomic writes with monotonic sequence numbers to prevent concurrency races.
 
-### 兼容性
+### Compatibility
 
-- `SCHEMA_VERSION` 保持 `11`，`/dsh-workplan/v11/plans`、`/control`、`/artifact` 路由及前端看板完全兼容。
+- `SCHEMA_VERSION` remains `11`; `/dsh-workplan/v11/plans`, `/control`, `/artifact` routes, and the frontend dashboard remain fully compatible.

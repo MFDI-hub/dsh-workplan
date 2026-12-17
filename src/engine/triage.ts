@@ -1,4 +1,4 @@
-// 11.2.0 难易判定（零浪费门卫）：规则优先，仅低把握区间才花一次低档小调用复核。
+// 11.2.0 Difficulty triage (zero-waste gatekeeper): rules first; only the low-confidence band spends one small low-tier model call for review.
 import type { Triage } from './types.js';
 
 const COMPLEX_MARKERS =
@@ -46,29 +46,29 @@ export function isDiscussionOnly(text: string): boolean {
 
 export function triageTask(text: string): Triage {
   const clean = String(text ?? '').trim();
-  if (!clean) return { kind: 'simple', confidence: 1, reason: '空任务', source: 'rule' };
+  if (!clean) return { kind: 'simple', confidence: 1, reason: 'Empty task', source: 'rule' };
   if (isApprovalOrSmallTalk(clean)) {
-    return { kind: 'simple', confidence: 0.99, reason: '寒暄/审批/短确认，不建计划', source: 'rule' };
+    return { kind: 'simple', confidence: 0.99, reason: 'Small talk/approval/short confirmation; no plan needed', source: 'rule' };
   }
   if (isDiscussionOnly(clean)) {
-    return { kind: 'simple', confidence: 0.9, reason: '纯讨论/提问，不建计划', source: 'rule' };
+    return { kind: 'simple', confidence: 0.9, reason: 'Discussion/question only; no plan needed', source: 'rule' };
   }
   const sentences = sentenceCount(clean);
   const complex = COMPLEX_MARKERS.test(clean);
   const action = ACTION_MARKERS.test(clean);
   if (complex && (clean.length >= 20 || sentences >= 2)) {
-    return { kind: 'complex', confidence: 0.85, reason: '命中复杂任务标记', source: 'rule' };
+    return { kind: 'complex', confidence: 0.85, reason: 'Matched complex-task markers', source: 'rule' };
   }
   if (sentences >= 3 && clean.length >= 80) {
-    return { kind: 'complex', confidence: 0.8, reason: '多句且篇幅较长', source: 'rule' };
+    return { kind: 'complex', confidence: 0.8, reason: 'Multiple sentences and fairly long', source: 'rule' };
   }
   if (action && clean.length >= 30) {
-    return { kind: 'complex', confidence: 0.7, reason: '有动作词且篇幅足够', source: 'rule' };
+    return { kind: 'complex', confidence: 0.7, reason: 'Contains action words and is long enough', source: 'rule' };
   }
   if (complex) {
-    return { kind: 'complex', confidence: 0.55, reason: '有复杂标记但篇幅短，交模型复核', source: 'rule' };
+    return { kind: 'complex', confidence: 0.55, reason: 'Has complex markers but is short; sent to the model for review', source: 'rule' };
   }
-  return { kind: 'simple', confidence: 0.75, reason: '没有复杂任务特征', source: 'rule' };
+  return { kind: 'simple', confidence: 0.75, reason: 'No complex-task characteristics', source: 'rule' };
 }
 
 export function needsModelReview(triage: Triage): boolean {
@@ -78,15 +78,15 @@ export function needsModelReview(triage: Triage): boolean {
 export type TriageModelCall = (prompt: string) => Promise<{ ok: boolean; text: string; error?: string }>;
 
 const REVIEW_INSTRUCTION = [
-  '你是任务会诊器。判断用户是否在“要求执行一个需要多步骤、读写文件或多个产物的任务”。',
-  '只输出 JSON：{"complex":true|false,"reason":"不超过20字"}。',
-  '一句话能答完、不读写文件、不产出文件，就是 complex=false；要写报告/代码/数据/多步分析就是 true。',
+  'You are a triage consultant. Decide whether the user is "asking to perform a task that requires multiple steps, file reads/writes, or multiple artifacts".',
+  'Output only JSON: {"complex":true|false,"reason":"no more than 20 characters"}.',
+  'If it can be answered in one sentence, needs no file reads/writes, and produces no files, it is complex=false; if it requires writing a report/code/data or multi-step analysis, it is true.',
 ].join('\n');
 
 export async function reviewTriage(text: string, call: TriageModelCall): Promise<Triage | null> {
   let answer: { ok: boolean; text: string; error?: string } | null;
   try {
-    answer = await call(`${REVIEW_INSTRUCTION}\n\n用户消息：\n${String(text).slice(0, 1_200)}`);
+    answer = await call(`${REVIEW_INSTRUCTION}\n\nUser message:\n${String(text).slice(0, 1_200)}`);
   } catch {
     return null;
   }
@@ -97,7 +97,7 @@ export async function reviewTriage(text: string, call: TriageModelCall): Promise
     return {
       kind: raw.complex ? 'complex' : 'simple',
       confidence: raw.complex ? 0.85 : 0.9,
-      reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 60) : '模型复核',
+      reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 60) : 'Model review',
       source: 'model',
     };
   } catch {

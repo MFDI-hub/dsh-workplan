@@ -1,4 +1,4 @@
-// 11.2.0 ID 工具：稳定、可读、不撞车。
+// 11.2.0 ID utilities: stable, readable, collision-free.
 import { createHash, randomBytes } from 'node:crypto';
 
 export function stableId(text: string): string {

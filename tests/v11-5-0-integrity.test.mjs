@@ -1,12 +1,12 @@
-// 11.5.0 八大通用底层加固回归验收测试（同时覆盖研究/HTML 产线与多模块 TypeScript 代码产线）：
-//   I1: M1 归并补齐遇 429 崩溃绝不直接放行，AIMD 退避 + continueChild 原地热唤醒收尾；耗尽仍崩溃则严格 blocked
-//   I2: runLeaf 遇 429 优先 continueChild 原地唤醒同一 childId，不升档、不扣质量尝试次数、不多派冷子代理
-//   I3: DAG 终端车道装配（跳过已被同包下游吸收的中间车道）+ HTML 章节重叠去重护栏（多步网页与 TS 代码通用）
-//   I4: 语义事实精化包容（"002555" ⊂ "002555 三七互娱"）不误报，真实矛盾进归并修补通道解死锁并过终审
-//   I5: 严格单调自动对账：blocked 后只 present 未改写/损坏文件拒绝洗白；真覆写健康通过后同步校准 verify & report
-//   I6: materializeLanes 改名/分配车道路径同步更新 acceptance[].check.path（无缝对接 freshStart 沙盒）
-//   I7: detectDeliverableCorruption 精准拦截双份重复 HTML 与坏 JSON，正常长网页零误报
-//   I8: continueChild 遇 subagent/end(error) 无 diagnostic 时从子会话 turn/end 还原 429 RATE_LIMIT，绝不误判 quality_gap
+// 11.5.0 regression acceptance tests for eight general-purpose underlying hardening items (covering both the research/HTML pipeline and the multi-module TypeScript code pipeline):
+//   I1: M1 merge backfill hitting a 429 crash must never pass directly; use AIMD backoff + continueChild in-place hot wake to finish; if retries are exhausted and it still crashes, strictly blocked
+//   I2: On a 429, runLeaf first prefers continueChild to wake the same childId in place: no tier escalation, no quality attempt deducted, no extra cold subagent
+//   I3: DAG terminal-lane assembly (skip intermediate lanes already absorbed by downstream lanes in the same package) + HTML section overlap dedup guard (shared by multi-step web pages and TS code)
+//   I4: Semantic fact refinement inclusion ("002555" ⊂ "002555 37 Interactive Entertainment") does not false-positive; a real contradiction enters the merge repair channel, breaks the deadlock, and passes final review
+//   I5: Strict monotonic auto-reconciliation: after blocked, present alone with an unchanged/corrupt file refuses to whitewash; only a genuine overwrite that passes health checks synchronously recalibrates verify & report
+//   I6: materializeLanes renaming/allocating lane paths synchronously updates acceptance[].check.path (seamless freshStart sandbox integration)
+//   I7: detectDeliverableCorruption precisely catches double-concatenated HTML and broken JSON, with zero false positives on normal long web pages
+//   I8: When continueChild sees subagent/end(error) without a diagnostic, it reconstructs the 429 RATE_LIMIT from the child session's turn/end, never misclassifying it as quality_gap
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -33,20 +33,20 @@ import { fakeCtx, makeAgent } from './v11-helpers.mjs';
 
 function pkgDraft(overrides = {}) {
   return {
-    title: '默认包',
-    goal: '完成目标',
+    title: 'Default package',
+    goal: 'Complete the goal',
     inputs: [],
     deliverable: 'out/default.txt',
-    acceptance: [{ id: '', text: '交付物存在' }],
+    acceptance: [{ id: '', text: 'Deliverable exists' }],
     quality: [],
     readOnly: false,
     workload: 'medium',
     taskKind: 'mixed',
     difficulty: 3,
     effort: 'medium',
-    effortReason: '标准难度',
+    effortReason: 'Standard difficulty',
     covers: [],
-    steps: ['执行'],
+    steps: ['Execute'],
     dependsOn: [],
     mergeCovers: [],
     lanes: [],
@@ -57,20 +57,20 @@ function pkgDraft(overrides = {}) {
 
 function laneDraft(overrides = {}) {
   return {
-    title: '默认车道',
-    goal: '完成切片',
+    title: 'Default lane',
+    goal: 'Complete the slice',
     inputs: [],
     deliverable: 'out/lane.txt',
-    acceptance: [{ id: '', text: '切片存在' }],
+    acceptance: [{ id: '', text: 'Slice exists' }],
     quality: [],
     readOnly: false,
     workload: 'small',
     taskKind: 'mixed',
     difficulty: 2,
     effort: 'low',
-    effortReason: '切片',
+    effortReason: 'Slice',
     covers: [],
-    steps: ['处理'],
+    steps: ['Process'],
     dependsOnLanes: [],
     ...overrides,
   };
@@ -79,8 +79,8 @@ function laneDraft(overrides = {}) {
 function makeReport(deliverable, bytes, extra = {}) {
   return {
     status: 'done',
-    summary: '已完成交卷',
-    checks: [{ id: 'A1', criterion: '通过', result: 'pass', evidence: 'ok' }],
+    summary: 'Submission complete',
+    checks: [{ id: 'A1', criterion: 'Pass', result: 'pass', evidence: 'ok' }],
     artifacts: deliverable ? [{ path: deliverable, bytes, sha256: null }] : [],
     commands: [],
     openQuestions: [],
@@ -90,7 +90,7 @@ function makeReport(deliverable, bytes, extra = {}) {
   };
 }
 
-test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原地唤醒收尾，耗尽仍崩溃则严判 blocked', async () => {
+test('I1 M1 merge backfill interrupted by 429 never falsely passes; supports continueChild in-place wake to finish, and strictly judges blocked if it still crashes after exhaustion', async () => {
   assert.equal(ENGINE_VERSION, '11.5.0');
   assert.equal(PLUGIN_VERSION, '11.5.0');
 
@@ -100,30 +100,30 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
 
     const buildRepairPlan = () => {
       const plan = createPlan10({
-        task: '两路合并并补齐终稿',
+        task: 'Merge two lanes and complete the final draft',
         sessionId: 's-i1',
         cwd,
-        triage: { complex: true, reason: '并行' },
-        requirements: [{ id: 'R1', text: '终稿含目标键' }],
+        triage: { complex: true, reason: 'Parallel' },
+        requirements: [{ id: 'R1', text: 'Final draft contains the target key' }],
         packages: [
           pkgDraft({
-            title: '并发汇总',
+            title: 'Concurrent summary',
             deliverable: 'out/model.json',
             covers: ['R1'],
             mergeCovers: ['R1'],
             lanes: [
-              laneDraft({ title: '路1', deliverable: 'out/a.json', covers: ['R1'] }),
-              laneDraft({ title: '路2', deliverable: 'out/b.json', covers: ['R1'] }),
+              laneDraft({ title: 'Lane 1', deliverable: 'out/a.json', covers: ['R1'] }),
+              laneDraft({ title: 'Lane 2', deliverable: 'out/b.json', covers: ['R1'] }),
             ],
           }),
         ],
       });
       const merge = plan.nodes.find((n) => n.kind === 'merge');
-      merge.acceptance = [{ id: 'A1', text: '包含 summary 键', check: { kind: 'json_keys', path: 'out/model.json', keys: ['summary'] } }];
+      merge.acceptance = [{ id: 'A1', text: 'Contains the summary key', check: { kind: 'json_keys', path: 'out/model.json', keys: ['summary'] } }];
       return { plan, merge };
     };
 
-    // A) 第 1 次修补在改完磁盘后遭遇 429 中断（canContinue: true），绝不跳过崩溃，必须退避后用 continueChild 原地唤醒同一子会话收尾
+    // A) The first repair is interrupted by 429 right after fixing the files on disk (canContinue: true); the crash must never be skipped, and after backoff the same child session must be woken in place via continueChild to finish
     const caseA = buildRepairPlan();
     let repairHotChildId = '';
     const summaryA = await runPlan10(caseA.plan, {
@@ -139,15 +139,15 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
             writeFileSync(p, JSON.stringify({ [node.id]: true }), 'utf8');
             return { report: makeReport(node.deliverable, statSync(p).size), usage: { inputTokens: 5, outputTokens: 5 } };
           }
-          // 归并修补虽已把文件改对，但交卷前遇 429 崩溃中断
-          writeFileSync(join(cwd, 'out/model.json'), JSON.stringify({ summary: '补齐成功' }), 'utf8');
+          // The merge repair already fixed the file, but a 429 crash interrupted it before submission
+          writeFileSync(join(cwd, 'out/model.json'), JSON.stringify({ summary: 'Backfill succeeded' }), 'utf8');
           return {
             childId: 'child-merge-429',
             canContinue: true,
             error: '429: rate limit exceeded',
             failureKind: 'rate_limit',
             stopReason: 'error',
-            report: { status: 'blocked', summary: '429中断', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+            report: { status: 'blocked', summary: 'Interrupted by 429', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
             usage: { requests: 1, inputTokens: 10, outputTokens: 5 },
           };
         },
@@ -156,7 +156,7 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
           return {
             childId,
             stopReason: 'completed',
-            report: makeReport('out/model.json', statSync(join(cwd, 'out/model.json')).size, { summary: '热唤醒自检交卷成功' }),
+            report: makeReport('out/model.json', statSync(join(cwd, 'out/model.json')).size, { summary: 'Hot-wake self-check submission succeeded' }),
             usage: { requests: 1, inputTokens: 5, outputTokens: 5 },
           };
         },
@@ -168,8 +168,8 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
           ok: false,
           coverage: [{ id: 'R1', ok: true, evidence: 'ok' }],
           conflicts: [],
-          gaps: ['缺少 summary 键'],
-          report: makeReport('out/model.json', 20, { summary: '归并没有通过' }),
+          gaps: ['Missing summary key'],
+          report: makeReport('out/model.json', 20, { summary: 'Merge did not pass' }),
         };
       },
     });
@@ -177,7 +177,7 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
     assert.equal(repairHotChildId, 'child-merge-429');
     assert.equal(caseA.merge.state, 'done');
 
-    // B) 耗尽 429 重试后依然错误收尾（即便文件恰好在盘上）：绝不允许假通过，必须严格保留 blocked！
+    // B) After exhausting 429 retries it still ends with an error (even if the file happens to be correct on disk): it must never falsely pass; it must strictly remain blocked!
     const caseB = buildRepairPlan();
     const summaryB = await runPlan10(caseB.plan, {
       ledger: new Ledger10(caseB.plan),
@@ -192,14 +192,14 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
             writeFileSync(p, JSON.stringify({ [node.id]: true }), 'utf8');
             return { report: makeReport(node.deliverable, statSync(p).size), usage: { inputTokens: 5, outputTokens: 5 } };
           }
-          writeFileSync(join(cwd, 'out/model.json'), JSON.stringify({ summary: '半途崩溃但盘上恰好对' }), 'utf8');
+          writeFileSync(join(cwd, 'out/model.json'), JSON.stringify({ summary: 'Crashed midway but the disk file happened to be right' }), 'utf8');
           return {
             childId: 'child-merge-dead',
             canContinue: false,
             error: '429 persistent error',
             failureKind: 'rate_limit',
             stopReason: 'error',
-            report: { status: 'blocked', summary: '失败', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+            report: { status: 'blocked', summary: 'Failed', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
             usage: { requests: 1, inputTokens: 10, outputTokens: 5 },
           };
         },
@@ -211,8 +211,8 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
           ok: false,
           coverage: [{ id: 'R1', ok: true, evidence: 'ok' }],
           conflicts: [],
-          gaps: ['缺少 summary 键'],
-          report: makeReport('out/model.json', 20, { summary: '归并没有通过' }),
+          gaps: ['Missing summary key'],
+          report: makeReport('out/model.json', 20, { summary: 'Merge did not pass' }),
         };
       },
     });
@@ -224,23 +224,23 @@ test('I1 M1 归并补齐遇 429 中断绝不假通过；支持 continueChild 原
   }
 });
 
-test('I2 普通节点遇 429 限流优先 continueChild 原地唤醒同一子会话：不升档、不扣质量尝试、不多派冷子代理', async () => {
+test('I2 when an ordinary node hits 429 rate limiting, it prefers continueChild to wake the same child session in place: no tier escalation, no quality attempt deducted, no extra cold subagent', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp115-i2-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
     const plan = createPlan10({
-      task: '执行单包任务遇429原地恢复',
+      task: 'Execute a single-package task and recover in place on 429',
       sessionId: 's-i2',
       cwd,
       triage: { complex: true, reason: 'test' },
-      requirements: [{ id: 'R1', text: '写入 out/doc.md' }],
+      requirements: [{ id: 'R1', text: 'Write out/doc.md' }],
       packages: [
         pkgDraft({
-          title: '写分析正文',
+          title: 'Write the analysis body',
           deliverable: 'out/doc.md',
           effort: 'high',
           covers: ['R1'],
-          acceptance: [{ id: '', text: '文件存在', check: { kind: 'file', path: 'out/doc.md', minBytes: 5 } }],
+          acceptance: [{ id: '', text: 'File exists', check: { kind: 'file', path: 'out/doc.md', minBytes: 5 } }],
         }),
       ],
     });
@@ -257,22 +257,22 @@ test('I2 普通节点遇 429 限流优先 continueChild 原地唤醒同一子会
       executor: {
         async run() {
           coldRuns += 1;
-          writeFileSync(join(cwd, 'out/doc.md'), '# 初稿\n已完成正文撰写。', 'utf8');
+          writeFileSync(join(cwd, 'out/doc.md'), '# Draft\nBody writing complete.', 'utf8');
           return {
             childId: 'child-leaf-hot',
             canContinue: true,
             error: '429 rate limited upstream',
             failureKind: 'rate_limit',
             stopReason: 'error',
-            report: { status: 'blocked', summary: '429中断', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
+            report: { status: 'blocked', summary: 'Interrupted by 429', checks: [], artifacts: [], commands: [], openQuestions: [], question: null, options: [] },
             usage: { requests: 2, inputTokens: 100, outputTokens: 40 },
           };
         },
         async continueChild(childId, node, prompt, nextEffort) {
           hotResumes += 1;
           assert.equal(childId, 'child-leaf-hot');
-          assert.equal(nextEffort, 'high', '429 唤醒不得误升档');
-          assert.ok(prompt.includes('限流') && prompt.includes(node.nonce));
+          assert.equal(nextEffort, 'high', '429 wake must not wrongly raise the tier');
+          assert.ok(prompt.includes('rate limit') && prompt.includes(node.nonce));
           return {
             childId,
             stopReason: 'completed',
@@ -288,32 +288,32 @@ test('I2 普通节点遇 429 限流优先 continueChild 原地唤醒同一子会
     });
 
     assert.equal(summary.state, 'done');
-    assert.equal(coldRuns, 1, '绝不能冷启动第二名新子代理');
-    assert.equal(hotResumes, 1, '应调用 continueChild 原地唤醒同一会话');
+    assert.equal(coldRuns, 1, 'Must never cold-start a second new subagent');
+    assert.equal(hotResumes, 1, 'Should call continueChild to wake the same session in place');
     assert.equal(p1.effort, 'high');
-    assert.equal(p1.repairs, 0, '429 不应计入质量返修次数');
+    assert.equal(p1.repairs, 0, '429 must not count as a quality repair');
     assert.equal(p1.attempts, 1);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('I3 DAG 终端车道装配（跳过已被同包下游吸收的中间车道）＋ HTML 标题/正文重叠去重护栏（网页与代码通用）', () => {
+test('I3 DAG terminal-lane assembly (skips intermediate lanes already absorbed downstream in the same package) + HTML heading/body overlap dedup guard (shared by web pages and code)', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp115-i3-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
     mkdirSync(join(cwd, 'src'), { recursive: true });
 
-    // A) 场景复现 L3.1 + L3.2 -> L3.3：L3.3 已内嵌 L3.1 和 L3.2 的内容并写为完整 HTML
-    const seg1 = '<section><h2>第一章：逐日价格区间</h2><p>2026-12-14 至 12-31 共 14 日区间全部展示。</p></section>';
-    const seg2 = '<section><h2>第二章：大白话解释</h2><p>这是用生活比喻讲明白什么叫区间概率的通俗解释段落内容。</p></section>';
-    const fullL33 = `<!DOCTYPE html><html><head><title>完整报告</title></head><body>\n${seg1}\n${seg2}\n</body></html>`;
+    // A) Scenario reproduction L3.1 + L3.2 -> L3.3: L3.3 already embeds the contents of L3.1 and L3.2 and is written as complete HTML
+    const seg1 = '<section><h2>Chapter 1: Daily price ranges</h2><p>All 14 daily ranges from 2026-12-14 to 12-31 are shown.</p></section>';
+    const seg2 = '<section><h2>Chapter 2: Plain-language explanation</h2><p>This is a plain-language paragraph that explains what range probability means using everyday analogies.</p></section>';
+    const fullL33 = `<!DOCTYPE html><html><head><title>Complete report</title></head><body>\n${seg1}\n${seg2}\n</body></html>`;
     writeFileSync(join(cwd, 'out/data.html'), seg1, 'utf8');
     writeFileSync(join(cwd, 'out/text.html'), seg2, 'utf8');
     writeFileSync(join(cwd, 'out/L3.3.html'), fullL33, 'utf8');
 
     const mNode = {
-      id: 'P3.M3', kind: 'merge', parentId: 'P3', title: '归并成品', goal: '输出',
+      id: 'P3.M3', kind: 'merge', parentId: 'P3', title: 'Merged deliverable', goal: 'Output',
       inputs: ['L3.1', 'L3.2', 'L3.3'], deliverable: 'out/final.html',
       acceptance: [], quality: [], dependsOn: ['L3.1', 'L3.2', 'L3.3'],
       readOnly: false, workload: 'small', taskKind: 'mixed', steps: [],
@@ -340,20 +340,20 @@ test('I3 DAG 终端车道装配（跳过已被同包下游吸收的中间车道�
     const assembled = writeAssembled(analysis, mNode, cwd, 'concat', 'terminal-only');
     assert.equal(assembled.ok, true);
     const outHtml = readFileSync(join(cwd, 'out/final.html'), 'utf8');
-    assert.equal((outHtml.match(/逐日价格区间/g) ?? []).length, 1);
-    assert.equal((outHtml.match(/大白话解释/g) ?? []).length, 1);
+    assert.equal((outHtml.match(/Daily price ranges/g) ?? []).length, 1);
+    assert.equal((outHtml.match(/Plain-language explanation/g) ?? []).length, 1);
     assert.equal(detectDeliverableCorruption('out/final.html', outHtml), null);
 
-    // B) 即使没有显式 dependsOn，assembleHtmlChunks 的标题/正文重叠去重护栏仍自动跳过已内嵌的片段
+    // B) Even without an explicit dependsOn, assembleHtmlChunks's heading/body overlap dedup guard still automatically skips already-embedded fragments
     const dedupedHtml = assembleHtmlChunks([
       { lane: 'L1', path: 'out/data.html', bytes: seg1.length, text: seg1, parsed: false },
       { lane: 'L2', path: 'out/text.html', bytes: seg2.length, text: seg2, parsed: false },
       { lane: 'L3', path: 'out/L3.3.html', bytes: fullL33.length, text: fullL33, parsed: false },
     ]);
-    assert.equal((dedupedHtml.match(/逐日价格区间/g) ?? []).length, 1);
-    assert.equal((dedupedHtml.match(/大白话解释/g) ?? []).length, 1);
+    assert.equal((dedupedHtml.match(/Daily price ranges/g) ?? []).length, 1);
+    assert.equal((dedupedHtml.match(/Plain-language explanation/g) ?? []).length, 1);
 
-    // C) 通用代码场景验证：L1 输出类型模块 -> L2 输出聚合入口模块，归并只采用终端 L2，不把 types.ts 代码拼进 index.ts 后面
+    // C) General code scenario verification: L1 outputs a types module -> L2 outputs an aggregating entry module; merge uses only the terminal L2 and does not append types.ts code after index.ts
     writeFileSync(join(cwd, 'src/types.ts'), 'export interface Item { id: string; }\n', 'utf8');
     writeFileSync(join(cwd, 'src/index.ts'), "import type { Item } from './types.js';\nexport const makeItem = (id: string): Item => ({ id });\n", 'utf8');
     const tsMerge = { ...mNode, id: 'P1.M1', deliverable: 'src/bundle.ts', taskKind: 'code', inputs: ['L1', 'L2'], dependsOn: ['L1', 'L2'] };
@@ -371,7 +371,7 @@ test('I3 DAG 终端车道装配（跳过已被同包下游吸收的中间车道�
   }
 });
 
-test('I4 语义精化事实等价（002555 vs 002555 三七互娱）不误报，真实冲突进修补通道解死锁并过终审', async () => {
+test('I4 semantic refinement fact equivalence (002555 vs 002555 37 Interactive Entertainment) does not false-positive; real conflicts enter the repair channel, break the deadlock, and pass final review', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp115-i4-'));
   try {
     mkdirSync(join(cwd, 'out'), { recursive: true });
@@ -379,42 +379,42 @@ test('I4 语义精化事实等价（002555 vs 002555 三七互娱）不误报，
     const l1 = { id: 'L1.1', kind: 'lane', state: 'done', covers: ['R1'] };
     const l2 = { id: 'L1.2', kind: 'lane', state: 'done', covers: ['R1'] };
 
-    // A) 精化包容一致性：002555 vs "002555 三七互娱"，"2026-12-11" vs "2026-12-11 收盘" -> 无冲突
+    // A) Refinement inclusion consistency: 002555 vs "002555 37 Interactive Entertainment", "2026-12-11" vs "2026-12-11 close" -> no conflict
     const okMerge = mergeLanes(
       dummyPkg,
       [l1, l2],
       [
         makeReport('out/a.txt', 10, { facts: { symbol: '002555', asOfDate: '2026-12-11' } }),
-        makeReport('out/b.txt', 10, { facts: { symbol: '002555 三七互娱', asOfDate: '2026-12-11 收盘' } }),
+        makeReport('out/b.txt', 10, { facts: { symbol: '002555 37 Interactive Entertainment', asOfDate: '2026-12-11 close' } }),
       ],
       { requirements: [{ id: 'R1', text: 'ok' }] },
     );
     assert.equal(okMerge.ok, true);
     assert.deepEqual(okMerge.conflicts, []);
 
-    // B) 边界防误判：symbol="S5" vs "S15" 以及 "5 元" vs "15 元" 绝不能误算作子串精化！
+    // B) Boundary false-positive guard: symbol="S5" vs "S15" and "5 CNY" vs "15 CNY" must never be mistakenly treated as substring refinement!
     const numConflict = mergeLanes(
       dummyPkg,
       [l1, l2],
       [
-        makeReport('out/a.txt', 10, { facts: { symbol: 'S5', unit_price: '5 元' } }),
-        makeReport('out/b.txt', 10, { facts: { symbol: 'S15', unit_price: '15 元' } }),
+        makeReport('out/a.txt', 10, { facts: { symbol: 'S5', unit_price: '5 CNY' } }),
+        makeReport('out/b.txt', 10, { facts: { symbol: 'S15', unit_price: '15 CNY' } }),
       ],
       { requirements: [{ id: 'R1', text: 'ok' }] },
     );
     assert.equal(numConflict.conflicts.length, 2);
 
-    // C) runPlan10 端到端：真实事实冲突（14.35 vs 16.80）触发 runMergeRepairPass，修补统一后清空 conflicts 并完整经过终审！
+    // C) runPlan10 end-to-end: a real fact conflict (14.35 vs 16.80) triggers runMergeRepairPass; after the repair unifies them, conflicts are cleared and final review runs in full!
     const plan = createPlan10({
-      task: '两路冲突后归并修补再终审',
+      task: 'Merge, repair, and re-review after a two-lane conflict',
       sessionId: 's-i4',
       cwd,
       qualityMode: 'quality',
-      triage: { complex: true, reason: '并行' },
-      requirements: [{ id: 'R1', text: '内容一致' }],
+      triage: { complex: true, reason: 'Parallel' },
+      requirements: [{ id: 'R1', text: 'Content is consistent' }],
       packages: [
         pkgDraft({
-          title: '合并核对',
+          title: 'Merge reconciliation',
           deliverable: 'out/reconciled.md',
           covers: ['R1'],
           mergeCovers: ['R1'],
@@ -438,12 +438,12 @@ test('I4 语义精化事实等价（002555 vs 002555 三七互娱）不误报，
             const p = join(cwd, node.deliverable);
             writeFileSync(p, `lane ${node.id}`, 'utf8');
             return {
-              report: makeReport(node.deliverable, 8, { facts: { currency: node.id === 'L1.1' ? 'CNY 人民币' : 'USD 美元' } }),
+              report: makeReport(node.deliverable, 8, { facts: { currency: node.id === 'L1.1' ? 'CNY' : 'USD' } }),
               usage: { inputTokens: 1, outputTokens: 1 },
             };
           }
           mergeRepairCalled = true;
-          writeFileSync(join(cwd, 'out/reconciled.md'), '# 统一结论\n已将两路币种统一为 CNY 人民币。\n', 'utf8');
+          writeFileSync(join(cwd, 'out/reconciled.md'), '# Unified conclusion\nUnified both lanes to CNY.\n', 'utf8');
           return { report: makeReport('out/reconciled.md', 42), usage: { inputTokens: 5, outputTokens: 5 } };
         },
       },
@@ -451,17 +451,17 @@ test('I4 语义精化事实等价（002555 vs 002555 三七互娱）不误报，
       judge: {
         async judge() {
           judgeCalled = true;
-          return { passed: true, gaps: [], reason: '已统一口径' };
+          return { passed: true, gaps: [], reason: 'Caliber unified' };
         },
       },
       merge: async (_m, pkg, lanes, reports) => {
-        writeFileSync(join(cwd, 'out/reconciled.md'), '# 冲突初稿\n', 'utf8');
+        writeFileSync(join(cwd, 'out/reconciled.md'), '# Conflict draft\n', 'utf8');
         return mergeLanes(pkg, lanes, reports, { mergeDeliverable: 'out/reconciled.md', requirements: plan.requirements });
       },
     });
     assert.equal(summary.state, 'done');
-    assert.equal(mergeRepairCalled, true, '存在事实冲突时必须触发归并修补而不是原地死锁');
-    assert.equal(judgeCalled, true, '冲突修通后必须进入终审裁判');
+    assert.equal(mergeRepairCalled, true, 'A fact conflict must trigger merge repair instead of an in-place deadlock');
+    assert.equal(judgeCalled, true, 'After conflicts are repaired, it must enter the final review judge');
     const merge = plan.nodes.find((n) => n.kind === 'merge');
     const m4 = merge.report.checks.find((c) => c.id === 'M4');
     assert.equal(m4.result, 'pass');
@@ -470,19 +470,19 @@ test('I4 语义精化事实等价（002555 vs 002555 三七互娱）不误报，
   }
 });
 
-test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件绝不洗白；真覆写健康文件才同步校准结项', async () => {
+test('I5 strict monotonic auto-reconciliation contract: after blocked, present alone with a bad or unchanged file never clears it; only a genuine overwrite of a healthy file synchronously recalibrates the closure', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp115-i5-'));
   try {
     const handlers = {};
     const liveAgents = new Map();
     const baseCtx = fakeCtx(cwd, {
       planJson: JSON.stringify({
-        intent: '严格对账测试',
-        requirements: [{ id: 'R1', text: '无重复且存在' }],
+        intent: 'Strict reconciliation test',
+        requirements: [{ id: 'R1', text: 'No duplicates and exists' }],
         packages: [
           {
-            title: '网页交付',
-            goal: '合成 out/final.html',
+            title: 'Web page delivery',
+            goal: 'Assemble out/final.html',
             deliverable: 'out/final.html',
             readOnly: false,
             taskKind: 'doc',
@@ -492,10 +492,10 @@ test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件�
             effortReason: '',
             covers: ['R1'],
             mergeCovers: ['R1'],
-            acceptance: [{ text: '文件存在', check: { kind: 'file', path: 'out/final.html', minBytes: 20 } }],
+            acceptance: [{ text: 'File exists', check: { kind: 'file', path: 'out/final.html', minBytes: 20 } }],
             lanes: [
-              { title: 'A', goal: 'A', deliverable: 'out/a.html', covers: [], acceptance: ['A好'], effort: 'low' },
-              { title: 'B', goal: 'B', deliverable: 'out/b.html', covers: [], acceptance: ['B好'], effort: 'low' },
+              { title: 'A', goal: 'A', deliverable: 'out/a.html', covers: [], acceptance: ['A is good'], effort: 'low' },
+              { title: 'B', goal: 'B', deliverable: 'out/b.html', covers: [], acceptance: ['B is good'], effort: 'low' },
             ],
           },
         ],
@@ -513,7 +513,7 @@ test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件�
     const rootAgent = makeAgent(cwd);
     liveAgents.set('session-root', rootAgent);
 
-    const dec = await service.planTask({ sessionId: 'session-root', agent: rootAgent, task: '测试严格对账', mode: 'force' });
+    const dec = await service.planTask({ sessionId: 'session-root', agent: rootAgent, task: 'Test strict reconciliation', mode: 'force' });
     const plan = service.store.load(dec.plan.planId);
     const merge = plan.nodes.find((n) => n.kind === 'merge');
     for (const l of plan.nodes.filter((x) => x.kind === 'lane')) l.state = 'done';
@@ -521,30 +521,30 @@ test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件�
     const failTime = Date.now();
     merge.state = 'blocked';
     merge.finishedAt = failTime;
-    merge.verify = { passed: false, checks: [{ id: 'M4', criterion: '一致', result: 'fail', evidence: '冲突' }], gaps: ['冲突'], evidenceOk: true };
-    merge.report = makeReport('out/final.html', 100, { status: 'blocked', summary: '归并没有通过' });
+    merge.verify = { passed: false, checks: [{ id: 'M4', criterion: 'Consistent', result: 'fail', evidence: 'Conflict' }], gaps: ['Conflict'], evidenceOk: true };
+    merge.report = makeReport('out/final.html', 100, { status: 'blocked', summary: 'Merge did not pass' });
     plan.state = 'blocked';
     plan.updatedAt = failTime;
     service.store.save(plan);
 
     mkdirSync(join(cwd, 'out'), { recursive: true });
-    // Case A: 盘上是个重复拼接损坏的 HTML，主对话没写只 present -> 必须拒绝洗白
-    const doubleHtml = '<!DOCTYPE html><html><body><h2>第一章总结</h2><p>a</p><h2>第二章结论</h2><p>b</p><h2>第一章总结</h2><p>a</p><h2>第二章结论</h2><p>b</p></body></html>';
+    // Case A: the disk file is a doubly concatenated, corrupt HTML; the main conversation did not write it, only called present -> must refuse to clear it
+    const doubleHtml = '<!DOCTYPE html><html><body><h2>Chapter 1 summary</h2><p>a</p><h2>Chapter 2 conclusion</h2><p>b</p><h2>Chapter 1 summary</h2><p>a</p><h2>Chapter 2 conclusion</h2><p>b</p></body></html>';
     writeFileSync(join(cwd, 'out/final.html'), doubleHtml, 'utf8');
     handlers['tools/result']?.({ name: 'present', args: { files: [{ path: 'out/final.html' }] }, agent: rootAgent }, { ok: true });
     handlers['agent/turn-stopping']?.({ agent: rootAgent, turn: 1 });
-    assert.equal(service.store.load(plan.planId).state, 'blocked', '损坏文件+未重修绝不能被 present 洗白');
+    assert.equal(service.store.load(plan.planId).state, 'blocked', 'A corrupt file with no rework must never be cleared by present');
 
-    // Case B: 哪怕盘上文件健康，只要失败后没重新 write/edit（仅把卡住前原文件 present 出来） -> 仍必须拒绝洗白！
-    const cleanHtml = '<!DOCTYPE html><html><body><h1>完整报告</h1><h2>核心结论</h2><p>健康正文内容超过二十字节。</p></body></html>';
+    // Case B: even if the disk file is healthy, as long as it was not written/edited again after the failure (only the pre-block file was presented) -> it must still refuse to clear it!
+    const cleanHtml = '<!DOCTYPE html><html><body><h1>Complete report</h1><h2>Core conclusions</h2><p>Healthy body content over twenty bytes.</p></body></html>';
     writeFileSync(join(cwd, 'out/final.html'), cleanHtml, 'utf8');
-    // 人为将 mtimeMs 对齐到 failTime（失败当刻前的文件）且无 host write 记录
+    // Manually align mtimeMs to failTime (a file from before the failure moment) with no host write record
     const { utimesSync } = await import('node:fs');
     utimesSync(join(cwd, 'out/final.html'), new Date(failTime - 500), new Date(failTime - 500));
     handlers['agent/turn-stopping']?.({ agent: rootAgent, turn: 2 });
-    assert.equal(service.store.load(plan.planId).state, 'blocked', '未在失败后真实改写的文件不得凭 present 洗白');
+    assert.equal(service.store.load(plan.planId).state, 'blocked', 'A file not genuinely rewritten after the failure must not be cleared by present');
 
-    // Case C: 主对话真正调 write 重写了健康文件并 present -> 严格验真通过，且同步校准 M1.verify.passed 与 M1.report.status
+    // Case C: the main conversation genuinely calls write to overwrite the healthy file and then present -> strict verification passes, and M1.verify.passed and M1.report.status are recalibrated synchronously
     writeFileSync(join(cwd, 'out/final.html'), cleanHtml, 'utf8');
     handlers['tools/result']?.({ name: 'write', args: { file_path: 'out/final.html' }, agent: rootAgent }, { ok: true });
     handlers['agent/turn-stopping']?.({ agent: rootAgent, turn: 3 });
@@ -553,35 +553,35 @@ test('I5 严格单调自动对账契约：阻断后仅 present 坏/未修文件�
     const reconciledMerge = reconciled.nodes.find((n) => n.kind === 'merge');
     assert.equal(reconciled.state, 'done');
     assert.equal(reconciled.reconciledByHost, true);
-    assert.equal(reconciledMerge.verify.passed, true, '绝不允许出现 state=done 但 verify.passed=false 的精神分裂');
+    assert.equal(reconciledMerge.verify.passed, true, 'A split-brain state=done with verify.passed=false must never be allowed');
     assert.equal(reconciledMerge.report.status, 'done');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('I6 materializeLanes 改名/分配车道路径同步更新 acceptance[].check.path 并无缝适配 freshStart 沙盒', () => {
+test('I6 materializeLanes renaming/allocating lane paths synchronously updates acceptance[].check.path and seamlessly fits the freshStart sandbox', () => {
   const plan = createPlan10({
     planId: 'wp-i6-sync',
-    task: '完全从零开始，最终输出 out/report.html',
+    task: 'Start completely from scratch; final output out/report.html',
     sessionId: 's-i6',
     cwd: '/tmp/wp-i6',
     freshStart: true,
-    triage: { complex: true, reason: '多车道' },
-    requirements: [{ id: 'R1', text: '图表' }, { id: 'R2', text: '终检' }],
+    triage: { complex: true, reason: 'Multiple lanes' },
+    requirements: [{ id: 'R1', text: 'Charts' }, { id: 'R2', text: 'Final check' }],
     packages: [
       pkgDraft({
-        title: '网页成品',
+        title: 'Web page deliverable',
         deliverable: 'out/report.html',
         covers: ['R1', 'R2'],
-        acceptance: [{ id: '', text: '存在', check: { kind: 'file', path: 'out/report.html', minBytes: 100 } }],
+        acceptance: [{ id: '', text: 'Exists', check: { kind: 'file', path: 'out/report.html', minBytes: 100 } }],
         lanes: [
-          laneDraft({ title: '图表', deliverable: 'out/chart.html', covers: ['R1'] }),
+          laneDraft({ title: 'Charts', deliverable: 'out/chart.html', covers: ['R1'] }),
           laneDraft({
-            title: '终端排版',
-            deliverable: 'out/report.html', // 故意与父包撞名，触发 dedupeLaneDeliverable 改为 out/report.L1.2.html
+            title: 'Terminal layout',
+            deliverable: 'out/report.html', // Intentionally collides with the parent package name, triggering dedupeLaneDeliverable to change it to out/report.L1.2.html
             covers: ['R2'],
-            acceptance: [{ id: '', text: '终端存在', check: { kind: 'contains', path: 'out/report.html', text: 'viewport' } }],
+            acceptance: [{ id: '', text: 'Terminal output exists', check: { kind: 'contains', path: 'out/report.html', text: 'viewport' } }],
           }),
         ],
       }),
@@ -593,39 +593,39 @@ test('I6 materializeLanes 改名/分配车道路径同步更新 acceptance[].che
   assert.equal(l2.acceptance[0].check.path, '.workplan-runs/wp-i6-sync/out/report.L1.2.html');
 });
 
-test('I7 detectDeliverableCorruption 精准抓出双份 HTML 叠装与损坏 JSON，正常多节网页零误报', () => {
+test('I7 detectDeliverableCorruption precisely catches double-stacked HTML and broken JSON, with zero false positives on normal multi-section web pages', () => {
   const healthyHtml = [
-    '<!DOCTYPE html><html><head><title>报告</title></head><body>',
-    '<h1>总览标题</h1>',
-    '<section><h2>一、核心数据口径与背景说明</h2><p>内容一</p></section>',
-    '<section><h2>二、三情景概率区间测算详情</h2><p>内容二</p></section>',
-    '<section><h2>三、风险信号与失效边界表</h2><p>内容三</p></section>',
-    '<section><h2>四、十四日逐日走势跟踪卡片</h2><p>内容四</p></section>',
+    '<!DOCTYPE html><html><head><title>Report</title></head><body>',
+    '<h1>Overview heading</h1>',
+    '<section><h2>1. Core data definitions and background</h2><p>Content one</p></section>',
+    '<section><h2>2. Three-scenario probability range calculation details</h2><p>Content two</p></section>',
+    '<section><h2>3. Risk signals and failure boundary table</h2><p>Content three</p></section>',
+    '<section><h2>4. Fourteen-day daily trend tracking cards</h2><p>Content four</p></section>',
     '</body></html>',
   ].join('\n');
   assert.equal(detectDeliverableCorruption('out/clean.html', healthyHtml), null);
 
-  // 1) 多 <!DOCTYPE>/<html> 外壳
-  assert.match(String(detectDeliverableCorruption('out/dup-shell.html', `${healthyHtml}\n${healthyHtml}`)), /重复拼接/);
+  // 1) Multiple <!DOCTYPE>/<html> shells
+  assert.match(String(detectDeliverableCorruption('out/dup-shell.html', `${healthyHtml}\n${healthyHtml}`)), /concatenated repeatedly/);
 
-  // 2) 单 <html> 外壳但内部主体整组 h2 重复拼接两遍（精确复现 60KB wp-lqhj32-ca5b 损坏）
+  // 2) Single <html> shell but the whole internal body of h2s is concatenated twice (exact reproduction of the 60KB wp-lqhj32-ca5b corruption)
   const doubleBodyHtml = [
     '<!DOCTYPE html><html><body>',
-    '<h1>总览标题</h1>',
-    '<section><h2>一、先用大白话说清楚怎么回事</h2><p>段落</p></section>',
-    '<section><h2>二、逐日价格区间与概率卡片表</h2><p>卡片</p></section>',
-    '<section><h2>一、先用大白话说清楚怎么回事</h2><p>段落2</p></section>',
-    '<section><h2>二、逐日价格区间与概率卡片表</h2><p>卡片2</p></section>',
+    '<h1>Overview heading</h1>',
+    '<section><h2>1. First explain in plain language what is going on</h2><p>Paragraph</p></section>',
+    '<section><h2>2. Daily price ranges and probability card table</h2><p>Card</p></section>',
+    '<section><h2>1. First explain in plain language what is going on</h2><p>Paragraph 2</p></section>',
+    '<section><h2>2. Daily price ranges and probability card table</h2><p>Card 2</p></section>',
     '</body></html>',
   ].join('\n');
-  assert.match(String(detectDeliverableCorruption('out/dup-sections.html', doubleBodyHtml)), /重复出现/);
+  assert.match(String(detectDeliverableCorruption('out/dup-sections.html', doubleBodyHtml)), /appear repeatedly/);
 
-  // 3) 非法 JSON
-  assert.match(String(detectDeliverableCorruption('data/bad.json', '{"broken": ')), /JSON 语法损坏/);
+  // 3) Invalid JSON
+  assert.match(String(detectDeliverableCorruption('data/bad.json', '{"broken": ')), /JSON syntax is corrupted/);
   assert.equal(detectDeliverableCorruption('data/ok.json', '{"ok":true}'), null);
 });
 
-test('I8 continueChild 从子会话 turn/end 还原 429/RATE_LIMIT 诊断，背靠背限流绝不误判为 quality_gap', async () => {
+test('I8 continueChild reconstructs the 429/RATE_LIMIT diagnostic from the child session turn/end; back-to-back rate limiting is never misjudged as quality_gap', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wp115-i8-'));
   try {
     const childId = 'child-hot-429';
@@ -649,7 +649,7 @@ test('I8 continueChild 从子会话 turn/end 还原 429/RATE_LIMIT 诊断，背�
     ];
     const subagents = {
       async startActivation() {
-        throw new Error('不应重新冷启动');
+        throw new Error('Must not cold-start again');
       },
       async sendMessage(_parent, targetId) {
         assert.equal(targetId, childId);
@@ -695,8 +695,8 @@ test('I8 continueChild 从子会话 turn/end 还原 429/RATE_LIMIT 诊断，背�
       {
         id: 'L1.1',
         kind: 'lane',
-        title: '热续跑遇到第二次 429',
-        goal: '写报告',
+        title: 'Hot continuation hits a second 429',
+        goal: 'Write the report',
         deliverable: 'out/a.md',
         inputs: [],
         acceptance: [],
@@ -705,7 +705,7 @@ test('I8 continueChild 从子会话 turn/end 还原 429/RATE_LIMIT 诊断，背�
         workload: 'medium',
         difficulty: 3,
         effort: 'medium',
-        effortWhy: '测试',
+        effortWhy: 'Test',
         covers: ['R1'],
         dependsOn: [],
         state: 'running',
@@ -715,7 +715,7 @@ test('I8 continueChild 从子会话 turn/end 还原 429/RATE_LIMIT 诊断，背�
         maxInlineRepairs: 2,
         nonce: 'ABCDEF12',
       },
-      '请继续完成刚才中断的任务',
+      'Please continue and finish the task that was just interrupted',
     );
     assert.equal(outcome.failureKind, 'rate_limit');
     assert.equal(outcome.canContinue, true);

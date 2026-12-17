@@ -1,7 +1,7 @@
-// 11.4.0 计划工厂与状态机：
-//   - 数据流自动拓扑编译器：基于读写依赖自动补齐 dependsOn / dependsOnLanes 与终稿汇节点连线，根治抢跑；
-//   - 隔离沙盒：用户要求“从零开始”时将中间产物隔离进 .workplan-runs/<planId>/；
-//   - 父包覆盖自动汇总 + 车道自愈 + 双轨弹性预算 + 全链路统一进度。
+// 11.4.0 Plan factory and state machine:
+//   - Automatic dataflow topology compiler: fills in missing dependsOn / dependsOnLanes and final-sink links from read/write dependencies, eliminating premature starts at the root;
+//   - Isolation sandbox: when the user asks to "start from scratch", intermediate artifacts are isolated under .workplan-runs/<planId>/;
+//   - Parent-package coverage auto-rollup + lane self-healing + dual-track elastic budget + unified progress across the whole pipeline.
 
 import type {
   Acceptance,
@@ -243,8 +243,8 @@ function mergeToNode(pkg: WorkNode, packageIndex: number, lanes: readonly WorkNo
     id: mergeId(packageIndex),
     kind: 'merge',
     parentId: pkg.id,
-    title: `归并 ${pkg.title}`.slice(0, 60),
-    goal: `${pkg.goal}\n把 ${lanes.length} 条车道的产物按确定性规则合成「${pkg.deliverable}」，并核对覆盖矩阵。`,
+    title: `Merge ${pkg.title}`.slice(0, 60),
+    goal: `${pkg.goal}\nCombine the artifacts of ${lanes.length} lanes into "${pkg.deliverable}" using deterministic rules, and verify the coverage matrix.`,
     inputs: laneIds,
     deliverable: pkg.deliverable,
     acceptance: pkg.acceptance.map((item) => ({ ...item })),
@@ -255,7 +255,7 @@ function mergeToNode(pkg: WorkNode, packageIndex: number, lanes: readonly WorkNo
     taskKind: pkg.taskKind,
     steps: [],
     effort: 'low',
-    effortReason: '确定性归并，不调用子代理',
+    effortReason: 'Deterministic merge; no subagent is called',
     effortSource: 'model',
     covers: [...(pkg.covers ?? [])],
     budget: defaultNodeBudget(),
@@ -283,14 +283,14 @@ function materializeLanes(
   requirementText: ReadonlyMap<string, string>,
 ): { lanes: WorkNode[]; merge: WorkNode | null; reason: string } {
   const drafts = draft.lanes;
-  if (drafts.length < 2) return { lanes: [], merge: null, reason: '没有足够的独立切片，按单包执行' };
-  if (drafts.length > MAX_LANES) return { lanes: [], merge: null, reason: `车道超过 ${MAX_LANES} 条，按单包执行` };
+  if (drafts.length < 2) return { lanes: [], merge: null, reason: 'Not enough independent slices; running as a single package' };
+  if (drafts.length > MAX_LANES) return { lanes: [], merge: null, reason: `More than ${MAX_LANES} lanes; running as a single package` };
   const finalIsFile = FILE_LIKE.test(pkg.deliverable);
   if (!finalIsFile && !drafts.every((lane) => FILE_LIKE.test(lane.deliverable))) {
     return {
       lanes: [],
       merge: null,
-      reason: '父包和车道都没有可装配的文件产物，按单包执行',
+      reason: 'Neither the parent package nor its lanes have an assemblable file artifact; running as a single package',
     };
   }
 
@@ -306,11 +306,11 @@ function materializeLanes(
     return {
       lanes: [],
       merge: null,
-      reason: `车道没有覆盖父包需求 ${missing.join('、')}，为避免漏验按单包执行`,
+      reason: `Lanes do not cover the parent package requirements ${missing.join(', ')}; running as a single package to avoid a missed check`,
     };
   }
   if (plan.nodes.length + drafts.length + 1 > plan.budget.maxNodes) {
-    return { lanes: [], merge: null, reason: `节点数将超过计划上限 ${plan.budget.maxNodes}，按单包执行` };
+    return { lanes: [], merge: null, reason: `Node count would exceed the plan limit of ${plan.budget.maxNodes}; running as a single package` };
   }
 
   const used = new Set<string>(plan.nodes.map((node) => node.deliverable.trim()));
@@ -325,7 +325,7 @@ function materializeLanes(
         dot > slash && dot >= 0
           ? `${pkg.deliverable.slice(0, dot)}.${node.id}${pkg.deliverable.slice(dot)}`
           : `${pkg.deliverable}.${node.id}`;
-      plan.notes.push(`${node.id} 没有独立产物路径，已分配片段路径 ${node.deliverable}`);
+      plan.notes.push(`${node.id} has no dedicated artifact path; assigned slice path ${node.deliverable}`);
     }
     node.deliverable = dedupeLaneDeliverable(node.deliverable, node.id, used);
     if (normRelPath(node.deliverable) !== originalDeliverable) {
@@ -340,9 +340,9 @@ function materializeLanes(
     }
     if (node.readOnly && FILE_LIKE.test(pkg.deliverable)) {
       node.readOnly = false;
-      plan.notes.push(`${node.id} 继承父包文件交付，已从只读改为可写`);
+      plan.notes.push(`${node.id} inherits the parent package's file delivery; changed from read-only to writable`);
     }
-    // 车道自愈闭环：如果分配路径后仍没有结构化验收，自动给 A1 补文件存在检查
+    // Lane self-healing loop: if there is still no structured acceptance after path assignment, automatically add a file-exists check to A1
     if (FILE_LIKE.test(node.deliverable) && !node.acceptance.some((item) => item.check)) {
       const first = node.acceptance[0];
       if (first) {
@@ -350,7 +350,7 @@ function materializeLanes(
       } else {
         node.acceptance.push({
           id: acceptanceId(1),
-          text: `切片产物 ${node.deliverable} 存在且非空`,
+          text: `Slice artifact ${node.deliverable} exists and is non-empty`,
           check: { kind: 'file', path: node.deliverable, minBytes: 1 },
         });
       }
@@ -362,7 +362,7 @@ function materializeLanes(
   pkg.laneIds = lanes.map((lane) => lane.id);
   pkg.mergeId = merge.id;
   if (setNodeState(pkg, 'ready')) setNodeState(pkg, 'expanding');
-  return { lanes, merge, reason: `拆成 ${lanes.length} 条并行车道 + 1 个确定性归并` };
+  return { lanes, merge, reason: `Split into ${lanes.length} parallel lanes + 1 deterministic merge` };
 }
 
 function compileRequirementCheck(text: string, deliverable: string): AcceptanceCheck | undefined {
@@ -445,14 +445,14 @@ function repairLaneCoverage(
       laneTarget.covers = [...new Set([...laneTarget.covers, id])];
       laneTarget.acceptance = addAcceptance(
         laneTarget.acceptance,
-        `已落实：${text}`,
+        `Implemented: ${text}`,
         compileRequirementCheck(text, laneTarget.deliverable),
       );
       pkg.mergeCovers = [...new Set([...pkg.mergeCovers, id])];
-      pkg.acceptance = addAcceptance(pkg.acceptance, `已落实：${text}`, compileRequirementCheck(text, pkg.deliverable));
+      pkg.acceptance = addAcceptance(pkg.acceptance, `Implemented: ${text}`, compileRequirementCheck(text, pkg.deliverable));
     }
     warnings.push(
-      `${pkg.title} 有 ${missing.length} 条需求没有被车道覆盖，已补进车道 ${laneTarget.title} 与最终验收`,
+      `${pkg.title} has ${missing.length} requirements not covered by any lane; added to lane ${laneTarget.title} and final acceptance`,
     );
   }
 }
@@ -469,7 +469,7 @@ const FRESH_START_RE =
   /(?:完全从零开始|从零重新|从零开始|推翻旧版|不要?参考(?:任何)?(?:旧文件|历史文件|旧数据|旧报告|旧版)|全新独立生成|全新重写|from\s+scratch|fresh\s+start|ignore\s+(?:old|existing)|do\s+not\s+reference\s+(?:old|existing))/i;
 const KEEP_EXISTING_RE = /(?:在(?:某个)?旧版(?:基础)?上(?:继续)?改|基于旧文件|沿用旧数据|based\s+on\s+existing)/i;
 
-/** 通用判断用户是否明确要求“完全从零开始、不参考历史旧文件” */
+/** Generic check for whether the user explicitly asked to "start from scratch and not reference any old files" */
 export function detectFreshStart(
   task: string,
   answers?: ReadonlyArray<{ question?: string; answer?: string }>,
@@ -478,19 +478,19 @@ export function detectFreshStart(
     const answerText = answers.map((a) => String(a.answer ?? '')).join('\n');
     if (FRESH_START_RE.test(answerText)) return true;
     if (KEEP_EXISTING_RE.test(answerText) && !FRESH_START_RE.test(answerText)) {
-      const strippedTask = String(task ?? '').replace(/\n\n【用户已确认[\s\S]*$/, '');
+      const strippedTask = String(task ?? '').replace(/\n\n\[User confirmed[\s\S]*$/, '');
       return FRESH_START_RE.test(strippedTask);
     }
   }
-  const strippedTask = String(task ?? '').replace(/\n\n【用户已确认[\s\S]*$/, '');
+  const strippedTask = String(task ?? '').replace(/\n\n\[User confirmed[\s\S]*$/, '');
   return FRESH_START_RE.test(strippedTask);
 }
 
-/** 提取用户在原始任务中明确点名要读取的相对文件路径（排除纯数字版本号如 14.35） */
+/** Extract relative file paths the user explicitly named to read in the original task (excluding pure numeric version numbers such as 14.35) */
 export function extractUserReferencedPaths(task: string): string[] {
-  const stripped = String(task ?? '').replace(/\n\n【用户已确认[\s\S]*$/, '');
+  const stripped = String(task ?? '').replace(/\n\n\[User confirmed[\s\S]*$/, '');
   const found = new Set<string>();
-  const pattern = /(?:^|[\s"'`（(，,、：:])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s"'`）)，,、。；：:!！?？])/g;
+  const pattern = /(?:^|[\s"'`（(，,、：:])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s"'`）)，,、。；：:!！?？.])/g;
   for (const match of stripped.matchAll(pattern)) {
     const candidate = normRelPath(match[1] ?? '');
     if (!candidate || candidate.startsWith('http') || candidate.length > 180) continue;
@@ -547,9 +547,9 @@ const SINK_TITLE_HINT =
   /(?:终稿|最终报告|总装|整合|汇总|合成|集成|组装|交付|总成|final|assemble|integrate|synthesize|bundle|entry|index)/i;
 
 /**
- * 11.4.0 数据流自动拓扑编译器（纯图论，100% 领域无关）：
- * 根据全图文件的生产/消费关系（inputs + check.path）自动补齐缺失的 dependsOn 与 dependsOnLanes，
- * 并保护最终集成汇节点等待所有上游中间件就绪，从数学层彻底根治总装抢跑。
+ * 11.4.0 Automatic dataflow topology compiler (pure graph theory, 100% domain-agnostic):
+ * Automatically fills in missing dependsOn and dependsOnLanes from file production/consumption relationships across the graph (inputs + check.path),
+ * and protects the final integration sink node so it waits for all upstream intermediates, eliminating premature assembly at the mathematical level.
  */
 export function wireDataflowDependencies(
   packages: PackageDraft[],
@@ -601,7 +601,7 @@ export function wireDataflowDependencies(
           const depOneBased = hit.laneIdx + 1;
           if (!lane.dependsOnLanes.includes(depOneBased) && !canReachLane(pkg.lanes, hit.laneIdx, m)) {
             lane.dependsOnLanes = [...lane.dependsOnLanes, depOneBased];
-            warnings.push(`自动拓扑连线：${lane.title} 依赖同包车道 ${pkg.lanes[hit.laneIdx]!.title}（消费 ${cPath}）`);
+            warnings.push(`Auto topology link: ${lane.title} depends on lane ${pkg.lanes[hit.laneIdx]!.title} in the same package (consumes ${cPath})`);
           }
         }
       }
@@ -613,12 +613,12 @@ export function wireDataflowDependencies(
       const depOneBased = hit.pkgIdx + 1;
       if (!pkg.dependsOn.includes(depOneBased) && !canReachPackage(packages, hit.pkgIdx, j)) {
         pkg.dependsOn = [...pkg.dependsOn, depOneBased];
-        warnings.push(`自动拓扑连线：P${j + 1}(${pkg.title}) 依赖 P${depOneBased}(${packages[hit.pkgIdx]!.title})（消费 ${cPath}）`);
+        warnings.push(`Auto topology link: P${j + 1}(${pkg.title}) depends on P${depOneBased}(${packages[hit.pkgIdx]!.title}) (consumes ${cPath})`);
       }
     }
   }
 
-  // 终稿汇节点孤儿保护：当末包标题/目标显式表明为集成/总装汇节点时，自动等待未被消费的前置中间成果，既防孤儿遗漏又不误伤独立并行分支
+  // Final-sink orphan protection: when the last package's title/goal explicitly marks it as an integration/assembly sink, automatically wait for any unconsumed upstream intermediate results, preventing orphan omissions without harming independent parallel branches
   const lastIdx = packages.length - 1;
   const sink = packages[lastIdx]!;
   const sinkIsIntegrator = SINK_TITLE_HINT.test(`${sink.title} ${sink.goal}`);
@@ -633,7 +633,7 @@ export function wireDataflowDependencies(
       const cand = packages[i]!;
       const deliv = normRelPath(cand.deliverable);
       if (!FILE_LIKE.test(deliv)) continue;
-      // 若用户原文里显式点了多个独立输出文件且本包就是其中之一（例如并发生成 summary.json 和 report.html），不强行串联
+      // If the user's original text explicitly names multiple independent output files and this package is one of them (for example generating summary.json and report.html concurrently), do not force a serial link
       if (userNamedOutputs.has(deliv) && sink.inputs.length === 0 && sink.dependsOn.length === 0) continue;
       const depOneBased = i + 1;
       if (!sink.dependsOn.includes(depOneBased) && !canReachPackage(packages, i, lastIdx)) {
@@ -641,7 +641,7 @@ export function wireDataflowDependencies(
         if (!sink.inputs.some((x) => normRelPath(x) === deliv)) {
           sink.inputs = [...sink.inputs, cand.deliverable];
         }
-        warnings.push(`终稿连线保护：${sink.title} 自动等待前置成果 P${depOneBased}(${deliv})`);
+        warnings.push(`Final-sink link protection: ${sink.title} automatically waits for upstream result P${depOneBased}(${deliv})`);
       }
     }
   }
@@ -671,18 +671,18 @@ function attachMissingRequirements(
       laneTarget.covers = [...new Set([...laneTarget.covers, item.id])];
       laneTarget.acceptance = addAcceptance(
         laneTarget.acceptance,
-        `已落实：${item.text}`,
+        `Implemented: ${item.text}`,
         compileRequirementCheck(item.text, laneTarget.deliverable),
       );
       target.mergeCovers = [...new Set([...target.mergeCovers, item.id])];
     }
     const check = compileRequirementCheck(item.text, target.deliverable);
-    target.acceptance = addAcceptance(target.acceptance, `已落实：${item.text}`, check);
+    target.acceptance = addAcceptance(target.acceptance, `Implemented: ${item.text}`, check);
   }
   warnings.push(
-    `模型漏覆盖 ${missing.length} 条需求，已补进 ${target.title}${
-      laneTarget ? ` 与车道 ${laneTarget.title}` : ''
-    } 的覆盖与验收（未额外调用模型）`,
+    `The model missed ${missing.length} requirements; added their coverage and acceptance to ${target.title}${
+      laneTarget ? ` and lane ${laneTarget.title}` : ''
+    } (no extra model call)`,
   );
   return packages;
 }
@@ -708,7 +708,7 @@ export function createPlan10(input: CreatePlanInput): Plan10 {
     input.userReferencedPaths ?? [],
   );
   if (packages.length < 1 || packages.length > MAX_PACKAGES) {
-    throw new Error(`顶层 package 必须在 1-${MAX_PACKAGES} 个之间（收到 ${packages.length} 个）`);
+    throw new Error(`The top-level package count must be between 1 and ${MAX_PACKAGES} (got ${packages.length})`);
   }
 
   const nodes: WorkNode[] = packages.map((draft, index) => packageToNode(draft, index + 1, packages.length));
@@ -787,7 +787,7 @@ export function createPlan10(input: CreatePlanInput): Plan10 {
   if (plan.budget.reserveTokens > plan.budget.maxTokens) plan.budget.reserveTokens = plan.budget.maxTokens;
 
   const problems = validateGraph(plan.nodes);
-  if (problems.length > 0) throw new Error(problems.map((item) => item.message).join('；'));
+  if (problems.length > 0) throw new Error(problems.map((item) => item.message).join('; '));
 
   if (plan.freshStart) {
     applyFreshStartSandbox(plan);
@@ -801,16 +801,16 @@ export function createPlan10(input: CreatePlanInput): Plan10 {
 }
 
 /**
- * 11.4.0 隔离沙盒路径重写：
- * 在 freshStart 模式下，保持最终汇节点交付物在原期望路径（如 out/final_report.html），
- * 将所有中间过程产物原子迁入 .workplan-runs/<planId>/...，并同步重写全图引用路径。
+ * 11.4.0 Isolation-sandbox path rewrite:
+ * In freshStart mode, keep the final sink node's deliverable at its original expected path (such as out/final_report.html),
+ * atomically move all intermediate artifacts into .workplan-runs/<planId>/..., and rewrite all graph reference paths in sync.
  */
 export function applyFreshStartSandbox(plan: Plan10): void {
   if (!plan.freshStart) return;
   const runDir = `.workplan-runs/${plan.planId}`;
   plan.runDir = runDir;
   if (plan.nodes.length <= 1) {
-    plan.notes.push(`已启用「完全从零开始」单包隔离保护（目录 ${runDir}）`);
+    plan.notes.push(`Enabled "start from scratch" single-package isolation protection (directory ${runDir})`);
     return;
   }
 
@@ -819,7 +819,7 @@ export function applyFreshStartSandbox(plan: Plan10): void {
     for (const d of n.dependsOn) depTargets.add(d);
   }
 
-  // 判定对外最终包（无其他包依赖它的顶层汇节点包；有下游消费者的中间产物包一律迁入沙盒隔离）
+  // Identify the externally visible final packages (top-level sink packages that no other package depends on; any intermediate package with downstream consumers is moved into the sandbox for isolation)
   const finalPackageIds = new Set<string>();
   for (const n of plan.nodes) {
     if (n.kind !== 'package') continue;
@@ -859,7 +859,7 @@ export function applyFreshStartSandbox(plan: Plan10): void {
   }
 
   if (rewriteMap.size === 0) {
-    plan.notes.push(`已启用「完全从零开始」隔离保护（目录 ${runDir}）`);
+    plan.notes.push(`Enabled "start from scratch" isolation protection (directory ${runDir})`);
     return;
   }
 
@@ -882,7 +882,7 @@ export function applyFreshStartSandbox(plan: Plan10): void {
     }
   }
 
-  plan.notes.push(`已启用「完全从零开始」物理隔离沙盒：${rewriteMap.size} 个中间产物已迁入 ${runDir}/，旧文件已被门禁隔离`);
+  plan.notes.push(`Enabled the "start from scratch" physical isolation sandbox: ${rewriteMap.size} intermediate artifacts moved into ${runDir}/; old files are isolated by the gate`);
 }
 
 export function distributeBudget(plan: Plan10): void {
@@ -931,7 +931,7 @@ export function executableNodes(plan: Plan10): WorkNode[] {
   return plan.nodes.filter((node) => node.kind !== 'merge' && !parentIds.has(node.id));
 }
 
-/** 11.3.0 统一单一真相进度节点集：包含所有并行车道 + 独立工作包 + 归并环节（只排除已展开的容器父包） */
+/** 11.3.0 Unified single-source-of-truth progress node set: includes all parallel lanes + standalone work packages + the merge step (only the expanded container parent packages are excluded) */
 export function actionableNodes(plan: Plan10): WorkNode[] {
   const expandedParentIds = new Set(
     plan.nodes
@@ -946,7 +946,7 @@ export function actionableNodes(plan: Plan10): WorkNode[] {
   return plan.nodes.filter((node) => !expandedParentIds.has(node.id));
 }
 
-/** 统一全链路真实进度计算（供 store 索引、status 工具、运行总结与前端看板共用） */
+/** Unified real-progress calculation for the whole pipeline (shared by the store index, the status tool, the run summary, and the frontend dashboard) */
 export function planProgress(plan: Plan10): PlanProgress {
   const nodes = actionableNodes(plan);
   const done = nodes.filter((node) => node.state === 'done').length;
@@ -997,7 +997,7 @@ export function refreshReady(plan: Plan10): string[] {
 }
 
 export function markWaitingDownstream(plan: Plan10, rootId: string, reason: string): string[] {
-  const text = reason.trim() || `上游 ${rootId} 未完成，正在等待`;
+  const text = reason.trim() || `Upstream ${rootId} is not done yet; waiting`;
   const changed: string[] = [];
   const seen = new Set<string>();
   const queue: string[] = [rootId];

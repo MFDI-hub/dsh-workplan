@@ -1,21 +1,23 @@
 #!/usr/bin/env node
 /**
- * [2.5.3] 修复「重启后 SessionFormatError: system/message requires a protected
- * first surface head」的既有会话日志（只处理已静止/加载失败的会话，勿对正在运行
- * 的会话使用）。
+ * [2.5.3] Repairs existing session logs affected by "SessionFormatError: system/message requires a
+ * protected first surface head" after a restart (only handles idle or failed-to-load sessions; do not
+ * use it on running sessions).
  *
- * 根因：2.5.3 之前的 dsh-workplan 在宿主写入受保护 system/message 头之前，就把
- * 【规划预告】/【规划进行中】等通知以 user/message(surfaceOp:append) 落到 surface，
- * 使首条 surface 事件不是 system/message；重启回放校验即整会话判损坏。
+ * Root cause: before 2.5.3, dsh-workplan wrote notifications such as [Planning preview] /
+ * [Planning in progress] as user/message(surfaceOp:append) onto the surface before the host wrote the
+ * protected system/message head, so the first surface event was not system/message; the restart replay
+ * check then judged the whole session corrupt.
  *
- * 修法（最小、可逆、保内容）：把「首条 system/message 之前、且 source.kind 为
- * workplan 的 user/message 通知」改写为 log-only 事件类型 workplan/notice（不在
- * SURFACE_TYPES 内，校验器按 log-only 忽略），其余事件与 seq 原样保留。于是首条
- * surface 事件恢复为 system/message 头，校验通过；通知内容仍留在日志可检索。
- * 原始文件先备份为 <log>.bak-pre253，绝不删除。
+ * Fix (minimal, reversible, content-preserving): rewrite "user/message notifications before the first
+ * system/message whose source.kind is workplan" into the log-only event type workplan/notice (not in
+ * SURFACE_TYPES, so validators ignore it as log-only), leaving all other events and seq untouched. The
+ * first surface event becomes the system/message head again and validation passes; notification content
+ * stays searchable in the log. The original file is first backed up as <log>.bak-pre253 and is never
+ * deleted.
  *
- * 用法：node scripts/repair-prehead-notices.mjs <session.v4.jsonl.zstd> [...]
- * 仅依赖本机 zstd CLI 与 Node，无网络、无依赖安装。
+ * Usage: node scripts/repair-prehead-notices.mjs <session.v4.jsonl.zstd> [...]
+ * Depends only on the local zstd CLI and Node; no network and no dependency installation.
  */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, writeFileSync, mkdtempSync } from 'node:fs'
@@ -24,7 +26,7 @@ import { join } from 'node:path'
 
 const SURFACE = new Set(['system/message', 'user/message', 'developer/message', 'assistant/message', 'tool/result'])
 
-/** 忠实复刻 v4 Relationships.foldSurface 的 surface/protectedHead 规则（只读校验）。 */
+/** Faithfully replicates v4 Relationships.foldSurface's surface/protectedHead rules (read-only validation). */
 function validateSurface(events) {
   const surface = []
   let protectedHead
@@ -57,32 +59,32 @@ function validateSurface(events) {
 function repairOne(file) {
   const raw = execFileSync('zstd', ['-dc', file], { maxBuffer: 1 << 30 }).toString('utf8')
   const events = raw.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
-  // 先证明原日志确实触发该报错（避免误修健康日志）。
+  // First prove the original log really triggers this error (avoid repairing healthy logs).
   let originalError = null
   try { validateSurface(events) } catch (e) { originalError = e.message }
   const headIdx = events.findIndex((e) => e.type === 'system/message')
-  if (headIdx < 0) { console.log(`SKIP ${file}: 无 system/message 头，非本缺陷`); return }
+  if (headIdx < 0) { console.log(`SKIP ${file}: no system/message head, not this defect`); return }
   let changed = 0
   for (let i = 0; i < headIdx; i += 1) {
     const e = events[i]
     if (e.type === 'user/message' && e.surfaceOp === 'append' && e.data && e.data.source && e.data.source.kind === 'workplan') {
-      e.type = 'workplan/notice' // log-only：不在 SURFACE_TYPES，校验器忽略
+      e.type = 'workplan/notice' // log-only: not in SURFACE_TYPES, ignored by validators
       changed += 1
     }
   }
-  if (changed === 0) { console.log(`SKIP ${file}: 头前无 workplan 通知（原校验=${originalError ?? 'pass'}）`); return }
-  // 修复后必须通过 surface 校验，否则不落盘。
+  if (changed === 0) { console.log(`SKIP ${file}: no workplan notices before the head (original check=${originalError ?? 'pass'})`); return }
+  // After repair it must pass surface validation; otherwise do not write the file.
   const after = validateSurface(events)
-  if (after.protectedHead === undefined) throw new Error('repair 后仍无 protectedHead，拒绝落盘')
+  if (after.protectedHead === undefined) throw new Error('still no protectedHead after repair; refusing to write')
   const backup = `${file}.bak-pre253`
   copyFileSync(file, backup)
   const dir = mkdtempSync(join(tmpdir(), 'wp-repair-'))
   const plain = join(dir, 'session.v4.jsonl')
   writeFileSync(plain, events.map((e) => JSON.stringify(e)).join('\n') + '\n')
   execFileSync('zstd', ['-q', '-f', '-o', file, plain])
-  console.log(`REPAIRED ${file}: 改写 ${changed} 条头前 workplan 通知为 log-only；备份=${backup}；修复后 surface 首事件 seq=${after.surface[0]} protectedHead=${after.protectedHead}；原校验=${originalError ?? 'pass'}`)
+  console.log(`REPAIRED ${file}: rewrote ${changed} pre-head workplan notices as log-only; backup=${backup}; first surface event after repair seq=${after.surface[0]} protectedHead=${after.protectedHead}; original check=${originalError ?? 'pass'}`)
 }
 
 const files = process.argv.slice(2)
-if (files.length === 0) { console.error('用法: node scripts/repair-prehead-notices.mjs <session.v4.jsonl.zstd> [...]'); process.exit(2) }
+if (files.length === 0) { console.error('Usage: node scripts/repair-prehead-notices.mjs <session.v4.jsonl.zstd> [...]'); process.exit(2) }
 for (const f of files) repairOne(f)

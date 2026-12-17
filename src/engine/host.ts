@@ -1,4 +1,4 @@
-// 11.5.0 插件入口：接线、挂钩、路由与严格闭环对账＋信息守恒防偷看。
+// 11.5.0 plugin entry: wiring, hooks, routes, strict closed-loop reconciliation, and information-conservation anti-peeking.
 import type {
   Agent,
   AgentCreatedPayload,
@@ -25,7 +25,7 @@ export const inject = ['tools', 'systemPrompt', 'llm'] as const;
 export const PLUGIN_VERSION = '11.5.0';
 export const PROMPT_ORDER = 40;
 
-/** 常驻提示段（≤216 字符、稳定前缀利于 KV Cache） */
+/** Resident prompt section (≤216 chars; a stable prefix helps KV Cache) */
 export const PROMPT_SECTION = [
   'dsh-workplan 11.5.0: opt-in only. Never call dsh_workplan_plan unless the user explicitly asks for a workplan (/workplan or equivalent).',
   'A new plan waits for human approval: while awaiting-approval, tell the user to approve in the dashboard or say approve; do not call dsh_workplan_run.',
@@ -106,7 +106,7 @@ function artifactHandler(service: WorkplanService10): (req: HttpRequest, res: Ht
     const planId = url.searchParams.get('planId') ?? '';
     const path = url.searchParams.get('path') ?? '';
     if (!planId || !path) {
-      return sendJson(res, 400, { ok: false, error: '需要 planId 与 path' });
+      return sendJson(res, 400, { ok: false, error: 'planId and path are required' });
     }
     const result = service.readArtifact(planId, path);
     if (!result.ok) return sendJson(res, 404, { ok: false, error: result.error });
@@ -137,12 +137,12 @@ function controlHandler(
     if (!ACTIONS.includes(action)) {
       return sendJson(res, 400, {
         ok: false,
-        error: '需要 action（run/resume/hold/cancel/budget/replan/archive/approve/reject/step/create/cleanup_stale）',
+        error: 'action is required (run/resume/hold/cancel/budget/replan/archive/approve/reject/step/create/cleanup_stale)',
       });
     }
     if (action === 'create') {
       const task = (url.searchParams.get('task') ?? '').trim();
-      if (!task) return sendJson(res, 400, { ok: false, error: 'create 需要 task' });
+      if (!task) return sendJson(res, 400, { ok: false, error: 'create requires task' });
       let createSessionId = url.searchParams.get('sessionId') ?? '';
       if (!createSessionId) {
         const online = service.listWithLiveness().find((row) => row.sessionOnline);
@@ -152,7 +152,7 @@ function controlHandler(
       if (!createSessionId || !createLive) {
         return sendJson(res, 409, {
           ok: false,
-          error: '新建计划需要一个在线会话（请在对话窗口发起，或传入在线 sessionId）',
+          error: 'Creating a plan requires an online session (start it from the chat window or pass an online sessionId)',
         });
       }
       try {
@@ -181,7 +181,7 @@ function controlHandler(
       }
     }
     if (!planId) {
-      return sendJson(res, 400, { ok: false, error: '需要 planId' });
+      return sendJson(res, 400, { ok: false, error: 'planId is required' });
     }
     const plan = service.store.load(planId);
     if (!plan) return sendJson(res, 404, { ok: false, error: 'plan not found' });
@@ -198,7 +198,7 @@ function controlHandler(
     if ((action === 'run' || action === 'resume' || action === 'replan' || action === 'step' || action === 'iterate') && !live) {
       return sendJson(res, 409, {
         ok: false,
-        error: '这个计划所在的会话已离线；可直接点「归档收走」清理，或回原对话窗口继续。',
+        error: 'The session for this plan is offline; click "Archive sweep" to clean it up, or return to the original chat window to continue.',
       });
     }
     try {
@@ -265,19 +265,19 @@ function planPatchHandler(service: WorkplanService10): (req: HttpRequest, res: H
     if (methodOf(req) !== 'PATCH') return methodNotAllowed(res, 'PATCH');
     const url = urlOf(req);
     const planId = url.searchParams.get('planId') ?? '';
-    if (!planId) return sendJson(res, 400, { ok: false, error: '需要 planId' });
+    if (!planId) return sendJson(res, 400, { ok: false, error: 'planId is required' });
     let payload: unknown;
     try {
       const inline = url.searchParams.get('payload');
       payload = inline ? JSON.parse(inline) : await readJsonBody(req);
     } catch {
-      return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+      return sendJson(res, 400, { ok: false, error: 'Request body is not valid JSON' });
     }
-    if (!isRecord(payload)) return sendJson(res, 400, { ok: false, error: '请求体必须是对象' });
+    if (!isRecord(payload)) return sendJson(res, 400, { ok: false, error: 'Request body must be an object' });
     const rawRevision = payload.baseRevision ?? url.searchParams.get('baseRevision');
     const baseRevision = typeof rawRevision === 'number' ? rawRevision : Number(rawRevision);
     const ops = Array.isArray(payload.ops) ? payload.ops : Array.isArray(payload.edits) ? payload.edits : null;
-    if (!ops) return sendJson(res, 400, { ok: false, error: '需要 ops 数组' });
+    if (!ops) return sendJson(res, 400, { ok: false, error: 'ops array is required' });
     try {
       const result = await service.edit({ planId, baseRevision, actor: 'ui', ops: ops as EditOp[] });
       return sendJson(res, result.ok ? 200 : result.status ?? 400, result);
@@ -401,7 +401,7 @@ function installHooks(ctx: DshContext, service: WorkplanService10): void {
       }),
     );
   } catch {
-    // 兼容旧宿主无 tools/result 事件
+    // Compatible with older hosts that lack the tools/result event
   }
   try {
     ctx.effect(() =>
@@ -410,7 +410,7 @@ function installHooks(ctx: DshContext, service: WorkplanService10): void {
       }),
     );
   } catch {
-    // 兼容旧宿主无 agent/turn-stopping 事件
+    // Compatible with older hosts that lack the agent/turn-stopping event
   }
   try {
     ctx.effect(() =>
@@ -419,13 +419,13 @@ function installHooks(ctx: DshContext, service: WorkplanService10): void {
       }),
     );
   } catch {
-    // 兼容旧宿主无 agent/disposed 事件
+    // Compatible with older hosts that lack the agent/disposed event
   }
   if (typeof ctx.tools?.guard === 'function') {
     try {
       ctx.effect(() => ctx.tools.guard!((exec) => service.guardChildToolCall(exec)));
     } catch {
-      // 兼容旧宿主无 tools.guard 单调执行守卫
+      // Compatible with older hosts that lack the tools.guard monotonic execution guard
     }
   }
   ctx.effect(() => () => service.dispose());

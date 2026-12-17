@@ -20,7 +20,7 @@ function setup(json, config = {}, options = {}) {
   return { cwd, ctx, service, agent }
 }
 
-const complexTask = '请写一份完整的北京上海对比报告，覆盖两市数据并生成最终报告。'
+const complexTask = 'Please write a complete comparative report on Beijing and Shanghai, covering data for both cities and producing a final report.'
 
 test('M3 edit API updates plan/requirements/tasks/phases/budget/risks/acceptance and records a change log', async () => {
   const { service, agent } = setup(planPayload(), {})
@@ -98,7 +98,7 @@ test('M3 edit API enforces revisions, paths, coverage, and state locks', async (
     ops: [{ op: 'update', target: 'package', id: 'P1', value: { covers: ['R9'] } }],
   })
   assert.equal(badCoverage.ok, false)
-  assert.match(badCoverage.note, /不存在的需求/)
+  assert.match(badCoverage.note, /does not exist|unknown requirement|nonexistent requirement|no such requirement/i)
   assert.equal(service.store.load(planId).revision, 1)
 
   const added = await service.edit({
@@ -135,13 +135,13 @@ test('M3 iteration creates a linked child plan reusing completed nodes and recor
   assert.equal(run.state, 'done')
   assert.equal(service.store.load(planId).state, 'done')
 
-  const commandResult = await service.command(agent, 'iterate 补充执行摘要')
+  const commandResult = await service.command(agent, 'iterate add an execution summary')
   assert.equal(commandResult.kind, 'success')
   const childId = service.currentPlanId('session-root')
   assert.ok(childId && childId !== planId)
   const child = service.store.load(childId)
   assert.equal(child.parentPlanId, planId)
-  assert.equal(child.feedback[0].text, '补充执行摘要')
+  assert.equal(child.feedback[0].text, 'add an execution summary')
   assert.equal(child.nodes.find((node) => node.id === 'P1').state, 'done')
   assert.equal(child.approval.state, 'approved')
   const lessons = join(cwd, '.store', 'lessons.jsonl')

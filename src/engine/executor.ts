@@ -1,13 +1,13 @@
-// 11.3.0 子代理执行器（DSH 0.3.0-rc.1 原生深度重写 + 单调增量水位记账）：
-//   1) 动态最小能力白名单（computeChildAllowlist + tools.restrict({ allow })）：
-//        - 按子任务画像精确放行必需工具，DSH 0.3.0-rc.1 会连带隐藏所有未放行工具的 ToolGuidance 说明；
-//        - 支持干活中途安全申领额外能力（严禁向只读节点发放写权限）；
-//        - 若宿主不支持 getAll 则平滑回退至覆盖 0.3.0-rc.1 全量工具的增强黑名单；
-//   2) 内核防套娃：支持 depthLimit 时显式传 maxDepth: 0，从 DSH 内核层物理禁止子代理私自再派子代理；
-//   3) 原生 tokenMeter 压力感知（readChildPressure）+ 真实服务商账单采集（readChildTokenUsage）；
-//   4) 原生可延续热续跑（continueChild）：通过 subagents.selectModel 原地升档 + subagents.sendMessage 唤醒同会话，
-//      完整复用已读文件与 KV Cache 前缀，结合 subagent/end 事件精准等待回执；
-//   5) 主动报到优先拾取（dsh_workplan_report 当场核验通过并 concludeTurn 零尾轮结项）。
+// 11.3.0 subagent executor (DSH 0.3.0-rc.1 native deep rewrite + monotonic incremental watermark accounting):
+//   1) Dynamic minimal capability allowlist (computeChildAllowlist + tools.restrict({ allow })):
+//        - Precisely allow required tools based on the subtask profile; DSH 0.3.0-rc.1 also hides ToolGuidance descriptions for all disallowed tools;
+//        - Supports safely requesting extra capabilities mid-work (never grant write permission to read-only nodes);
+//        - If the host does not support getAll, falls back gracefully to an enhanced deny list covering all DSH 0.3.0-rc.1 tools;
+//   2) Kernel-level anti-nesting: when depthLimit is supported, explicitly pass maxDepth: 0 to physically forbid subagents from spawning subagents at the DSH kernel layer;
+//   3) Native tokenMeter pressure awareness (readChildPressure) + real provider billing collection (readChildTokenUsage);
+//   4) Native resumable hot continuation (continueChild): in-place tier upgrade via subagents.selectModel + waking the same session via subagents.sendMessage,
+//      fully reusing already-read files and the KV Cache prefix, and precisely awaiting the receipt via subagent/end events;
+//   5) Prioritized pickup of proactive reports (dsh_workplan_report verifies on the spot and concludes with concludeTurn at zero trailing turns).
 
 import type {
   Agent,
@@ -44,7 +44,7 @@ import { selectionOf } from './model.js';
 import { mapLevel, resolveSupportedLevels } from './effort.js';
 import type { HostCapabilities } from './capabilities.js';
 
-/** 能力标签到 DSH 0.3.0-rc.1 常见工具名的映射（运行时与宿主真实工具列表取交集，绝不传未知工具名） */
+/** Mapping from capability tags to common DSH 0.3.0-rc.1 tool names (intersected with the host's real tool list at runtime; unknown tool names are never passed) */
 const CAPABILITY_TOOLS: Readonly<Record<CapabilityTag, readonly string[]>> = {
   read: ['read', 'glob', 'grep', 'ls', 'find', 'document_read', 'read_file'],
   write: ['write', 'edit', 'apply_patch', 'str_replace_editor', 'write_file', 'edit_file'],
@@ -52,10 +52,10 @@ const CAPABILITY_TOOLS: Readonly<Record<CapabilityTag, readonly string[]>> = {
   web: ['web_search', 'web_fetch', 'search_web'],
 };
 
-/** 永远放行给工作计划子代理的报到工具 */
+/** The report tool always allowed for workplan subagents */
 const ALWAYS_ALLOWED_CHILD_TOOLS: readonly string[] = ['dsh_workplan_report'];
 
-/** 增强黑名单兜底（仅当宿主未暴露 tools.getAll 时使用，已覆盖 DSH 0.3.0-rc.1 新增工具） */
+/** Enhanced deny-list fallback (used only when the host does not expose tools.getAll; covers tools added in DSH 0.3.0-rc.1) */
 export const CHILD_DENY_TOOLS: readonly string[] = [
   'dsh_workplan_plan',
   'dsh_workplan_run',
@@ -105,7 +105,7 @@ export const CHILD_DENY_TOOLS: readonly string[] = [
   'job_output',
 ];
 
-/** 只读子代理额外剥离文件写入工具，从物理层杜绝误改 */
+/** File-writing tools additionally stripped from read-only subagents, physically preventing accidental modifications */
 export const READONLY_DENY_TOOLS: readonly string[] = [
   'write',
   'edit',
@@ -114,11 +114,11 @@ export const READONLY_DENY_TOOLS: readonly string[] = [
 ];
 
 const WEB_INTENT =
-  /(?:联网|搜索|检索|网页|官网|最新|新闻|公告|行情|实时|财报|数据抓取|爬虫|抓取|下载|fetch|crawl|web|search|online|http|https|url|api)/i;
+  /(?:联网|搜索|检索|网页|官网|最新|新闻|公告|行情|实时|财报|数据抓取|爬虫|抓取|下载|fetch|crawl|web|search|online|http|https|url)/i;
 const SHELL_INTENT =
-  /(?:运行|执行|测试|构建|编译|脚本|命令|终端|单测|验证|npm|pnpm|yarn|node|python|pytest|cargo|go\s+test|git|bash|shell|cli|build|test|lint)/i;
+  /(?:运行|执行|测试|构建|编译|脚本|命令|终端|单测|验证|\b(?:npm|pnpm|yarn|node|python|pytest|cargo|go\s+test|git|bash|shell|cli|build|test|lint)\b)/i;
 
-/** 从节点画像自动推导最小能力标签集合（合并显式申领标签，严格遵守 readOnly 物理隔离） */
+/** Automatically derive the minimal capability tag set from the node profile (merges explicitly requested tags, strictly honoring readOnly physical isolation) */
 export function inferCapabilities(node: Pick<WorkNode, 'taskKind' | 'readOnly' | 'title' | 'goal' | 'deliverable' | 'steps' | 'capabilities'>): CapabilityTag[] {
   const tags = new Set<CapabilityTag>(['read']);
   const text = `${node.title} ${node.goal} ${node.deliverable} ${(node.steps ?? []).join(' ')}`;
@@ -136,7 +136,7 @@ export function inferCapabilities(node: Pick<WorkNode, 'taskKind' | 'readOnly' |
   return [...tags];
 }
 
-/** 计算给定宿主工具宇宙下，该子节点真正需要放行的最小白名单 */
+/** Compute the minimal allowlist this child node really needs under the given host tool universe */
 export function computeChildAllowlist(
   node: Pick<WorkNode, 'taskKind' | 'readOnly' | 'title' | 'goal' | 'deliverable' | 'steps' | 'capabilities'>,
   availableToolNames: readonly string[],
@@ -151,7 +151,7 @@ export function computeChildAllowlist(
   const available = new Set(availableToolNames);
   const allow: string[] = [];
   for (const name of desired) {
-    if (name === 'run_code') continue; // DSH 0.3.0-rc.1 禁止在 restrict 中点名 run_code
+    if (name === 'run_code') continue; // DSH 0.3.0-rc.1 forbids naming run_code in restrict
     if (available.has(name)) allow.push(name);
   }
   return allow.sort();
@@ -160,8 +160,9 @@ export function computeChildAllowlist(
 const restrictedAgents = new WeakSet<object>();
 
 /**
- * 在子代理作用域上执行工具裁剪（优先 DSH 0.3.0-rc.1 最小白名单 allow，回退增强黑名单 deny）。
- * 只执行一次，绝不抛出异常阻断子代理启动。
+ * Apply tool trimming on the subagent scope (prefers the DSH 0.3.0-rc.1 minimal allowlist allow,
+ * falling back to the enhanced deny list deny). Runs only once and never throws to block
+ * subagent startup.
  */
 export function restrictChildTools(
   agent: Agent | undefined,
@@ -176,7 +177,7 @@ export function restrictChildTools(
 
   const readOnly = typeof nodeOrReadOnly === 'boolean' ? nodeOrReadOnly : nodeOrReadOnly.readOnly;
 
-  // 1) DSH 0.3.0-rc.1 原生白名单路径：同时自动隐藏未放行工具的 ToolGuidance 系统提示段
+  // 1) DSH 0.3.0-rc.1 native allowlist path: also automatically hides ToolGuidance prompt sections for disallowed tools
   if (typeof nodeOrReadOnly !== 'boolean' && typeof tools.getAll === 'function') {
     try {
       const inherited = tools
@@ -190,11 +191,11 @@ export function restrictChildTools(
         return true;
       }
     } catch {
-      // 若宿主在 allow 校验时因作用域差异抛错，无缝回退到黑名单裁剪
+      // If the host throws during allow validation due to scope differences, fall back seamlessly to deny-list trimming
     }
   }
 
-  // 2) 回退路径：增强黑名单（覆盖 DSH 0.3.0-rc.1 全量非必要工具）
+  // 2) Fallback path: enhanced deny list (covers all unnecessary DSH 0.3.0-rc.1 tools)
   const deny = readOnly ? [...CHILD_DENY_TOOLS, ...READONLY_DENY_TOOLS] : [...CHILD_DENY_TOOLS];
   try {
     tools.restrict({ deny });
@@ -207,7 +208,7 @@ export function restrictChildTools(
         tools.restrict({ deny: [toolName] });
         applied = true;
       } catch {
-        // 忽略宿主不存在的工具名
+        // Ignore tool names the host does not have
       }
     }
     if (applied) restrictedAgents.add(agent);
@@ -215,7 +216,7 @@ export function restrictChildTools(
   }
 }
 
-/** 故障分类：把 429 限流 / 网络拥堵、402/401/403/MISSING_CREDENTIAL/INACTIVE_EFFECT 不可恢复故障 与 质量问题 彻底分开 */
+/** Failure classification: cleanly separates 429 rate limiting / network congestion, unrecoverable failures like 402/401/403/MISSING_CREDENTIAL/INACTIVE_EFFECT, and quality gaps */
 export function classifyFailure(message: string | undefined): FailureKind {
   const text = String(message ?? '');
   if (/429|rate[_\s-]?limit|too many requests|shared_pool|temporarily rate-limited|quota exceeded/i.test(text)) {
@@ -235,7 +236,8 @@ export function classifyFailure(message: string | undefined): FailureKind {
 }
 
 /**
- * 将异步 Promise 与 AbortSignal 安全竞态绑定，彻底杜绝提前构造 rejected Promise 导致的 UnhandledPromiseRejection。
+ * Safely race an async Promise against an AbortSignal, completely eliminating UnhandledPromiseRejection
+ * caused by eagerly constructing a rejected Promise.
  */
 function raceWithSignal<T>(
   promise: Promise<T>,
@@ -288,7 +290,7 @@ function extractEventUsage(ev: { type?: unknown; data?: unknown }): Record<strin
   return null;
 }
 
-/** 从子会话实例读取真实服务商上报的 token 用量与步数（兼容 DSH data.stream / message.usage / data.usage） */
+/** Read real provider-reported token usage and step count from a child session instance (compatible with DSH data.stream / message.usage / data.usage) */
 export function readSessionTokenUsage(
   session: LiveSessionLike | Session | undefined,
 ): Partial<UsageDelta> | null {
@@ -336,7 +338,7 @@ export function readSessionTokenUsage(
   };
 }
 
-/** 从 DSH 0.3.0-rc.1 tokenMeter 读取子会话的上下文占用率（pressureTokens / contextWindow） */
+/** Read the child session's context pressure ratio (pressureTokens / contextWindow) from the DSH 0.3.0-rc.1 tokenMeter */
 export function readChildPressure(
   ctx: DshContext,
   session: LiveSessionLike | Session | undefined,
@@ -363,7 +365,7 @@ export function readChildPressure(
   }
 }
 
-/** 从 DSH 底层子会话事件流读取真实服务商上报的 token 用量与步数 */
+/** Read real provider-reported token usage and step count from the underlying DSH child session event stream */
 export function readChildTokenUsage(
   ctx: DshContext,
   childId: string,
@@ -384,9 +386,10 @@ export function readChildTokenUsage(
 }
 
 /**
- * 11.5.0 从 DSH 子会话事件流提取最近一次 turn/end 报错详情（429 / RATE_LIMIT / HTTP 状态等）。
- * DSH subagent/end 仅携带 stopReason 而省略 error 载荷，continueChild 热续跑需借此还原真因，
- * 防止背靠背 429 误判为 quality_gap。
+ * 11.5.0: Extract the latest turn/end error details (429 / RATE_LIMIT / HTTP status, etc.)
+ * from the DSH child session event stream. DSH subagent/end carries only stopReason and omits
+ * the error payload; continueChild hot continuation needs this to reconstruct the true cause
+ * and avoid misclassifying back-to-back 429s as quality_gap.
  */
 export function readChildLastTurnError(
   ctx: DshContext,
@@ -491,8 +494,8 @@ function isActivation(value: unknown): value is SubagentActivation {
 
 function stopProblem(result: SubagentResult): string {
   if (result.stopReason === 'completed') return '';
-  const diagnostic = result.diagnostic ? `：${result.diagnostic.slice(0, 200)}` : '';
-  return `子代理没有正常完成（${result.stopReason}）${diagnostic}`;
+  const diagnostic = result.diagnostic ? `: ${result.diagnostic.slice(0, 200)}` : '';
+  return `Subagent did not complete normally (${result.stopReason})${diagnostic}`;
 }
 
 function reportText(result: SubagentResult): string {
@@ -590,8 +593,8 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
       };
 
     if (!result) {
-      const rawErr = runError instanceof Error ? runError.message : String(runError ?? '未知');
-      const why = timedOut ? '子任务超时，已中断' : signal?.aborted ? '子任务被取消' : `子任务失败：${rawErr}`;
+      const rawErr = runError instanceof Error ? runError.message : String(runError ?? 'unknown');
+      const why = timedOut ? 'Subtask timed out and was interrupted' : signal?.aborted ? 'Subtask was cancelled' : `Subtask failed: ${rawErr}`;
       return {
         report: blockedReport(why),
         usage: realUsage ?? {},
@@ -608,7 +611,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
     const text = reportText(result);
     const usage = fallbackEstimate(text);
 
-    // 优先采信通过 dsh_workplan_report 主动报到并当场机器核验通过的成果
+    // Prefer results proactively reported via dsh_workplan_report and verified on the spot by machine checks
     if (acceptedReport) {
       return {
         report: acceptedReport,
@@ -623,16 +626,16 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
 
     if (capabilityRequest && capabilityRequest.length > 0) {
       return {
-        report: blockedReport(`子任务申领额外能力：${capabilityRequest.join(', ')}`),
+        report: blockedReport(`Subtask requested additional capabilities: ${capabilityRequest.join(', ')}`),
         usage,
-        error: `子任务申领额外能力：${capabilityRequest.join(', ')}`,
+        error: `Subtask requested additional capabilities: ${capabilityRequest.join(', ')}`,
         failureKind: 'quality_gap',
         stopReason: result.stopReason,
         childId,
         ...(writes ? { writes } : {}),
         ...(pressure ? { pressure } : {}),
         capabilityRequest,
-        canContinue: false, // 补发新白名单需重新创建作用域生效
+        canContinue: false, // Re-issuing a new allowlist requires recreating the scope to take effect
       };
     }
 
@@ -656,8 +659,8 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
     if (!parsed.ok || !parsed.report) {
       const reason =
         result.stopReason === 'max-tokens'
-          ? `输出被 max-tokens 截断，交卷不完整：${parsed.error ?? '未知'}`
-          : `交卷解析失败：${parsed.error ?? '未知'}`;
+          ? `Output was truncated by max-tokens; submission is incomplete: ${parsed.error ?? 'unknown'}`
+          : `Failed to parse submission: ${parsed.error ?? 'unknown'}`;
       return {
         report: blockedReport(reason),
         usage,
@@ -681,7 +684,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
     };
   };
 
-  // 11.3.0 单调增量水位记账：记录每个子会话已入账的累计水位，continueChild 热续跑只计真实新增增量，根治双重计费
+  // 11.3.0 Monotonic incremental watermark accounting: tracks the cumulative watermark already billed per child session, so continueChild hot continuation charges only the real new delta and double billing is eliminated
   const billedWatermarkByChild = new Map<string, UsageDelta>();
   const toFullUsage = (u: Partial<UsageDelta>): UsageDelta => ({
     requests: numOf(u.requests, 0),
@@ -730,14 +733,14 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
       const service = options.ctx.get('subagents');
       if (!service || typeof service.startActivation !== 'function') {
         return {
-          report: blockedReport('宿主没有 subagents 服务'),
+          report: blockedReport('The host has no subagents service'),
           usage: {},
-          error: '宿主没有 subagents 服务',
+          error: 'The host has no subagents service',
           failureKind: 'fatal',
         };
       }
       if (signal?.aborted) {
-        return { report: blockedReport('派活前已取消'), usage: {}, error: '已取消', failureKind: 'fatal', canContinue: false };
+        return { report: blockedReport('Cancelled before dispatch'), usage: {}, error: 'Cancelled', failureKind: 'fatal', canContinue: false };
       }
 
       const controller = new AbortController();
@@ -804,7 +807,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
               activation = started;
               break;
             }
-            startError = new Error('宿主返回的子代理句柄不合法');
+            startError = new Error('The host returned an invalid subagent handle');
           } catch (error) {
             startError = error;
             const msg = error instanceof Error ? error.message : String(error);
@@ -820,18 +823,18 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
         options.childRegistry?.releaseChild('', label);
         clearTimeout(deadline);
         signal?.removeEventListener('abort', relayAbort);
-        const message = startError instanceof Error ? startError.message : String(startError ?? '未知');
+        const message = startError instanceof Error ? startError.message : String(startError ?? 'unknown');
         const failureKind = classifyFailure(message);
         return {
-          report: blockedReport(`派活失败：${message}`),
+          report: blockedReport(`Dispatch failed: ${message}`),
           usage: {},
-          error: `派活失败：${message}`,
+          error: `Dispatch failed: ${message}`,
           failureKind,
         };
       }
 
       options.childRegistry?.bindChild(activation.childId, node);
-      // 兜底工具裁剪：优先使用 DSH 0.3.0-rc.1 最小白名单 allow
+      // Fallback tool trimming: prefer the DSH 0.3.0-rc.1 minimal allowlist allow
       const liveChild = options.ctx.get('agents')?.get(activation.childId);
       restrictChildTools(liveChild, node);
 
@@ -847,7 +850,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
         result = await raceWithSignal(
           Promise.resolve(activation.result),
           controller.signal,
-          () => new Error(timedOut ? '子任务超时' : '子任务取消'),
+          () => new Error(timedOut ? 'Subtask timed out' : 'Subtask cancelled'),
         );
       } catch (error) {
         runError = error;
@@ -897,9 +900,10 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
     },
 
     /**
-     * DSH 0.3.0-rc.1 原生热续跑：
-     * 1) 若需要升档，调用 subagents.selectModel 原地升级推理档位；
-     * 2) 监听 subagent/end 事件后调用 subagents.sendMessage 唤醒持久化子会话，完整保留已读文件与 KV Cache。
+     * DSH 0.3.0-rc.1 native hot continuation:
+     * 1) If a tier upgrade is needed, call subagents.selectModel to upgrade the reasoning tier in place;
+     * 2) After listening for subagent/end, call subagents.sendMessage to wake the persistent child session,
+     *    fully preserving already-read files and the KV Cache.
      */
     async continueChild(
       childId: string,
@@ -911,15 +915,15 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
       const service = options.ctx.get('subagents');
       if (!service || typeof service.sendMessage !== 'function') {
         return {
-          report: blockedReport('宿主不支持热续跑 sendMessage'),
+          report: blockedReport('The host does not support hot continuation via sendMessage'),
           usage: {},
-          error: '宿主不支持热续跑 sendMessage',
+          error: 'The host does not support hot continuation via sendMessage',
           failureKind: 'quality_gap',
           canContinue: false,
         };
       }
       if (signal?.aborted) {
-        return { report: blockedReport('热续跑前已取消'), usage: {}, error: '已取消', failureKind: 'fatal', canContinue: false };
+        return { report: blockedReport('Cancelled before hot continuation'), usage: {}, error: 'Cancelled', failureKind: 'fatal', canContinue: false };
       }
 
       const controller = new AbortController();
@@ -934,7 +938,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
         controller.abort(new Error('SUBTASK_TIMEOUT'));
       }, timeoutMs);
 
-      // 1) 原地升级推理档位（DSH 0.3.0-rc.1 selectModel）
+      // 1) Upgrade the reasoning tier in place (DSH 0.3.0-rc.1 selectModel)
       const selection = selectionOf(options.parent);
       if (nextEffort && selection && typeof service.selectModel === 'function') {
         try {
@@ -947,11 +951,11 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
             controller.signal,
           );
         } catch {
-          // 原地升档失败不阻断热续跑，沿用原档位继续
+          // An in-place tier upgrade failure does not block hot continuation; keep the previous tier and continue
         }
       }
 
-      // 2) 重新绑定活跃子节点，确保本轮 dsh_workplan_report 与工具裁剪生效
+      // 2) Rebind the active child node to ensure this round's dsh_workplan_report and tool trimming take effect
       options.childRegistry?.bindChild(childId, node);
 
       let resolveEnd!: (value: SubagentResult) => void;
@@ -972,7 +976,7 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
         });
       };
 
-      // 优先复用常驻 JS 转发器（零动态 Cordis Effect）；孤立单测回退 ctx.on 且捕获 INACTIVE_EFFECT 等异常
+      // Prefer reusing the resident JS forwarder (zero dynamic Cordis Effect); isolated unit tests fall back to ctx.on and catch INACTIVE_EFFECT and similar exceptions
       try {
         if (options.childRegistry?.subscribeChildEnd) {
           disposeEndListener = options.childRegistry.subscribeChildEnd(childId, onEnd);
@@ -983,11 +987,11 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
         options.childRegistry?.releaseChild(childId);
         clearTimeout(deadline);
         signal?.removeEventListener('abort', relayAbort);
-        const msg = subError instanceof Error ? subError.message : String(subError ?? '监听子任务结束事件失败');
+        const msg = subError instanceof Error ? subError.message : String(subError ?? 'Failed to listen for the subtask end event');
         return {
-          report: blockedReport(`热续跑监听失败：${msg}`),
+          report: blockedReport(`Hot continuation listener failed: ${msg}`),
           usage: {},
-          error: `热续跑监听失败：${msg}`,
+          error: `Hot continuation listener failed: ${msg}`,
           failureKind: 'fatal',
           childId,
           canContinue: false,
@@ -1013,14 +1017,14 @@ export function createSubagentExecutor10(options: SubagentExecutor10Options): No
             ),
           ),
           controller.signal,
-          () => new Error(timedOut ? '子任务热续跑超时' : '子任务热续跑取消'),
+          () => new Error(timedOut ? 'Subtask hot continuation timed out' : 'Subtask hot continuation cancelled'),
         );
         const liveChild = options.ctx.get('agents')?.get(childId);
         restrictChildTools(liveChild, node);
         result = await raceWithSignal(
           endPromise,
           controller.signal,
-          () => new Error(timedOut ? '子任务热续跑超时' : '子任务热续跑取消'),
+          () => new Error(timedOut ? 'Subtask hot continuation timed out' : 'Subtask hot continuation cancelled'),
         );
       } catch (error) {
         runError = error;

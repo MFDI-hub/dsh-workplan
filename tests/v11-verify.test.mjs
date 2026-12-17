@@ -1,4 +1,4 @@
-// 11.1 结构化核验：文件/包含/字数/JSON 键由插件亲自跑，不靠子代理自述。
+// 11.1 Structured verification: file/contains/chars/json_keys are run by the plugin itself, not taken on the subagent's word.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -16,8 +16,8 @@ function node(overrides = {}) {
     id: 'P1',
     kind: 'package',
     parentId: null,
-    title: '写报告',
-    goal: '写报告',
+    title: 'Write report',
+    goal: 'Write report',
     inputs: [],
     deliverable: 'out/report.md',
     acceptance: [],
@@ -47,7 +47,7 @@ function node(overrides = {}) {
 function report(overrides = {}) {
   return {
     status: 'done',
-    summary: '完成',
+    summary: 'Done',
     checks: [],
     artifacts: [],
     commands: [],
@@ -58,25 +58,25 @@ function report(overrides = {}) {
   }
 }
 
-test('file 检查：存在/非空/最小字节都按真实文件判', () => {
+test('file check: exists / non-empty / minimum bytes are judged from the real file', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
-  writeFileSync(join(cwd, 'out/report.md'), '你好世界')
+  writeFileSync(join(cwd, 'out/report.md'), 'Hello world')
   assert.equal(runAcceptanceCheck({ kind: 'file', path: 'out/report.md', minBytes: 4 }, cwd).result, 'pass')
   assert.equal(runAcceptanceCheck({ kind: 'file', path: 'out/report.md', minBytes: 999 }, cwd).result, 'fail')
   assert.equal(runAcceptanceCheck({ kind: 'file', path: 'out/none.md' }, cwd).result, 'fail')
 })
 
-test('contains/absent：按真实文本判，不认子代理口供', () => {
+test('contains/absent: judged from the real text, not from what the subagent claims', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
-  writeFileSync(join(cwd, 'out/report.md'), '北京和上海都堵车')
-  assert.equal(runAcceptanceCheck({ kind: 'contains', path: 'out/report.md', text: '北京' }, cwd).result, 'pass')
-  assert.equal(runAcceptanceCheck({ kind: 'contains', path: 'out/report.md', text: '广州' }, cwd).result, 'fail')
-  assert.equal(runAcceptanceCheck({ kind: 'absent', path: 'out/report.md', text: '广州' }, cwd).result, 'pass')
+  writeFileSync(join(cwd, 'out/report.md'), 'Beijing and Shanghai are both congested')
+  assert.equal(runAcceptanceCheck({ kind: 'contains', path: 'out/report.md', text: 'Beijing' }, cwd).result, 'pass')
+  assert.equal(runAcceptanceCheck({ kind: 'contains', path: 'out/report.md', text: 'Guangzhou' }, cwd).result, 'fail')
+  assert.equal(runAcceptanceCheck({ kind: 'absent', path: 'out/report.md', text: 'Guangzhou' }, cwd).result, 'pass')
 })
 
-test('chars/lines/json_keys：字数、非空行、JSON 顶层键', () => {
+test('chars/lines/json_keys: Han character count, non-empty lines, JSON top-level keys', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
   writeFileSync(join(cwd, 'out/report.md'), '一二三四\n\n五六\n')
@@ -87,7 +87,7 @@ test('chars/lines/json_keys：字数、非空行、JSON 顶层键', () => {
   assert.equal(runAcceptanceCheck({ kind: 'json_keys', path: 'out/data.json', keys: ['c'] }, cwd).result, 'fail')
 })
 
-test('words：英文单词数按空白分词', () => {
+test('words: English word count splits on whitespace', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
   writeFileSync(join(cwd, 'out/en.md'), 'hello brave new world')
@@ -95,27 +95,27 @@ test('words：英文单词数按空白分词', () => {
   assert.equal(runAcceptanceCheck({ kind: 'words', path: 'out/en.md', min: 5, max: 9 }, cwd).result, 'fail')
 })
 
-test('路径越界一律失败，不读计划目录外的文件', () => {
+test('out-of-bounds paths always fail; files outside the plan directory are not read', () => {
   const cwd = tempDir()
   assert.equal(runAcceptanceCheck({ kind: 'file', path: '../secret.txt' }, cwd).result, 'fail')
   assert.equal(runAcceptanceCheck({ kind: 'file', path: '/etc/passwd' }, cwd).result, 'fail')
 })
 
-test('符号链接指向目录外时也失败，不能借链接绕过路径约束', () => {
+test('a symlink pointing outside the directory also fails; a link cannot bypass the path constraint', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
   symlinkSync('/etc/passwd', join(cwd, 'out/link.txt'))
   assert.equal(runAcceptanceCheck({ kind: 'file', path: 'out/link.txt' }, cwd).result, 'fail')
 })
 
-test('verifyNode：结构化通过时，子代理没写 checks 也算通过', () => {
+test('verifyNode: when the structured checks pass, it passes even if the subagent wrote no checks', () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'out'), { recursive: true })
   writeFileSync(join(cwd, 'out/report.md'), '一二三四')
   const target = node({
     acceptance: [
-      { id: 'A1', text: '报告存在', check: { kind: 'file', path: 'out/report.md', minBytes: 1 } },
-      { id: 'A2', text: '四个汉字', check: { kind: 'chars', path: 'out/report.md', min: 4, max: 4 } },
+      { id: 'A1', text: 'Report exists', check: { kind: 'file', path: 'out/report.md', minBytes: 1 } },
+      { id: 'A2', text: 'Four Han characters', check: { kind: 'chars', path: 'out/report.md', min: 4, max: 4 } },
     ],
   })
   const outcome = verifyNode(target, report(), { cwd })
@@ -123,15 +123,15 @@ test('verifyNode：结构化通过时，子代理没写 checks 也算通过', ()
   assert.equal(outcome.checks.length, 2)
 })
 
-test('verifyNode：人工验收没有 checks 回应就失败', () => {
+test('verifyNode: human acceptance with no checks response fails', () => {
   const cwd = tempDir()
-  const target = node({ acceptance: [{ id: 'A1', text: '内容通俗易懂' }] })
+  const target = node({ acceptance: [{ id: 'A1', text: 'Content is easy to understand' }] })
   const outcome = verifyNode(target, report(), { cwd })
   assert.equal(outcome.passed, false)
-  assert.match(outcome.gaps.join('；'), /没有回应/)
+  assert.match(outcome.gaps.join('; '), /no response/i)
 })
 
-test('verifyNode：交卷状态不是 done 一律失败', () => {
+test('verifyNode: a report whose status is not done always fails', () => {
   const cwd = tempDir()
   const outcome = verifyNode(node(), report({ status: 'partial' }), { cwd })
   assert.equal(outcome.passed, false)
